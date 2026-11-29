@@ -1,41 +1,16 @@
 import { join } from "node:path"
 import { configHome } from "../shared/xdg.ts"
+import type { ServiceConfig } from "./schema.ts"
 
-export type Restart = "no" | "always" | "on-success" | "on-failure" | "on-abnormal" | "on-abort" | "on-watchdog"
+// serviceCommand is mounted under this name, and the unit calls its run subcommand.
+export const serviceCommandName = "service"
+export const runCommandName = "run"
 
-export interface ServiceConfig {
-  // The unit is `<name>.service`.
-  readonly name: string
-  readonly description: string
-  // The service runs `bun <script> <args>`; the script is an absolute path, e.g. import.meta.filename.
-  // There is no way to name the runtime: install picks a bun that survives upgrades (see stableBun).
-  readonly script: string
-  readonly args?: readonly string[]
-  // Added to the user manager's environment, not your shell's; only for what the service needs, e.g. a minimal PATH.
-  // Keep secrets out: the unit is a plain file, so use extra.service.EnvironmentFile with a 0o600 file instead.
-  readonly environment?: Readonly<Record<string, string>>
-  // Defaults to on-failure, after 30 seconds.
-  readonly restart?: Restart
-  readonly restartSec?: number
-  // Defaults to default.target, so the service starts at login.
-  readonly wantedBy?: string
-  // Defaults to true. When false the unit has no [Install] section: it runs only between install and uninstall.
-  readonly startAtLogin?: boolean
-  // Defaults to $XDG_CONFIG_HOME/systemd/user.
-  readonly unitDir?: string
-  // Extra directives appended to each section, e.g. { unit: { After: "network-online.target" } }.
-  readonly extra?: {
-    readonly unit?: Readonly<Record<string, string>>
-    readonly service?: Readonly<Record<string, string>>
-    readonly install?: Readonly<Record<string, string>>
-  }
-}
+export const startsAtLogin = <E, R>(config: ServiceConfig<E, R>): boolean => config.startAtLogin ?? true
 
-export const startsAtLogin = (config: ServiceConfig): boolean => config.startAtLogin ?? true
+export const unitName = <E, R>(config: ServiceConfig<E, R>): string => `${config.name}.service`
 
-export const unitName = (config: ServiceConfig): string => `${config.name}.service`
-
-export const unitPath = (config: ServiceConfig): string =>
+export const unitPath = <E, R>(config: ServiceConfig<E, R>): string =>
   join(config.unitDir ?? join(configHome(), "systemd", "user"), unitName(config))
 
 // systemd expands %-specifiers in most values.
@@ -55,21 +30,29 @@ const execArgument = (argument: string) => {
 const section = (title: string, directives: ReadonlyArray<readonly [string, string]>, extra: Readonly<Record<string, string>> = {}) =>
   [`[${title}]`, ...[...directives, ...Object.entries(extra)].map(([key, value]) => `${key}=${value}`)].join("\n")
 
-const installSection = (config: ServiceConfig) => {
+const installSection = <E, R>(config: ServiceConfig<E, R>) => {
   if (!startsAtLogin(config)) {
     return []
   }
   return [section("Install", [["WantedBy", config.wantedBy ?? "default.target"]], config.extra?.install)]
 }
 
-// `bun` is the runtime's absolute path, as stableBun resolves it.
-export const unitFile = (config: ServiceConfig, bun: string): string =>
+// The deprecated script, or the CLI's run subcommand; `bun` is the runtime's absolute path, as stableBun resolves it.
+export const execStart = <E, R>(config: ServiceConfig<E, R>, bun: string, main: string): readonly string[] => {
+  if (config.script !== undefined) {
+    return [bun, config.script, ...(config.args ?? [])]
+  }
+  return [bun, main, serviceCommandName, runCommandName]
+}
+
+// `execStart` is the full argv, starting with the runtime's absolute path.
+export const unitFile = <E, R>(config: ServiceConfig<E, R>, execStart: readonly string[]): string =>
   `${[
     section("Unit", [["Description", escapeSpecifiers(config.description)]], config.extra?.unit),
     section(
       "Service",
       [
-        ["ExecStart", [bun, config.script, ...(config.args ?? [])].map(execArgument).join(" ")],
+        ["ExecStart", execStart.map(execArgument).join(" ")],
         ...Object.entries(config.environment ?? {}).map(([key, value]): [string, string] => ["Environment", quote(escapeSpecifiers(`${key}=${value}`))]),
         ["Restart", config.restart ?? "on-failure"],
         ["RestartSec", String(config.restartSec ?? 30)],

@@ -1,3 +1,4 @@
 export { serviceCommand } from "./commands.ts"
+export type { Restart, ServiceConfig } from "./schema.ts"
 export { install, isActive, isInstalled, reinstall, stableBun, status, SystemdServiceError, uninstall } from "./service.ts"
-export { unitFile, unitName, unitPath, type Restart, type ServiceConfig } from "./unit.ts"
+export { unitName, unitPath } from "./unit.ts"
