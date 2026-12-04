@@ -2,6 +2,7 @@ import { Console, Effect, Redacted, Schema } from "effect"
 import { secret } from "../credentials/secret.ts"
 import { waitForHealth } from "./health.ts"
 import type { AppSecret, Verification } from "./make.ts"
+import { StatePassphrase } from "./state.ts"
 
 // What every app needs to deploy its Worker. Apps declare the same names, so one `bun run deploy login` serves them all.
 
@@ -23,7 +24,8 @@ export const workerUrl = (name: string) => secret(name, { label: "Worker URL", s
 /** The account the Worker deploys into. */
 export const CloudflareAccountId = secret("CLOUDFLARE_ACCOUNT_ID", { label: "Cloudflare account id", sensitive: false })
 
-export const deploySecrets = (tokenName?: string): ReadonlyArray<AppSecret> => [cloudflareApiToken(tokenName), CloudflareAccountId]
+/** The token, the account, and the passphrase alchemy encrypts its state's secrets with. */
+export const deploySecrets = (tokenName?: string): ReadonlyArray<AppSecret> => [cloudflareApiToken(tokenName), CloudflareAccountId, StatePassphrase]
 
 export const workerHealth = (urlName: string): Verification => {
   const url = workerUrl(urlName)

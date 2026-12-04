@@ -1,6 +1,6 @@
 {
   "name": "effect-lib",
-  "version": "0.44.0",
+  "version": "0.45.0",
   "private": true,
   "type": "module",
   "description": "Small Effect building blocks, one subpath export each",
@@ -8,6 +8,7 @@
     "elib": "./src/cli.ts"
   },
   "exports": {
+    "./alchemy": "./src/alchemy/index.ts",
     "./cloudflare-dns": "./src/cloudflare-dns/index.ts",
     "./credentials": "./src/credentials/index.ts",
     "./credentials/vault": "./src/credentials/vault/index.ts",
@@ -32,12 +33,19 @@
   },
   "peerDependencies": {
     "@effect/platform-bun": "^4.1.0",
+    "alchemy": "^2.0.0-beta.88",
     "effect": "^4.1.0"
+  },
+  "peerDependenciesMeta": {
+    "alchemy": {
+      "optional": true
+    }
   },
   "devDependencies": {
     "@effect/platform-bun": "4.1.5",
     "@effect/sql-sqlite-bun": "4.1.5",
     "@types/bun": "^1.4.2",
+    "alchemy": "2.0.0-beta.88",
     "effect": "4.1.5",
     "oxlint": "^1.86.0",
     "oxlint-tsgolint": "^7.0.2003",

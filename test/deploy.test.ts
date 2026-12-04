@@ -39,7 +39,7 @@ const worker = Bun.serve({
 
 afterAll(() => worker.stop(true))
 
-const stored = { WORKER_CLOUDFLARE_API_TOKEN: "worker-token", CLOUDFLARE_ACCOUNT_ID: "account", DEMO_URL: worker.url.origin }
+const stored = { WORKER_CLOUDFLARE_API_TOKEN: "worker-token", CLOUDFLARE_ACCOUNT_ID: "account", ALCHEMY_STATE_PASSPHRASE: "state-passphrase", DEMO_URL: worker.url.origin }
 
 // A project whose node_modules/.bin/alchemy records its arguments and environment instead of deploying.
 const fakeAlchemy = `#!/bin/sh
@@ -106,6 +106,7 @@ test("builds with the settings but no secret, then deploys with the keyring's to
   expect(built["PUBLIC_URL"]).toBe("https://demo.example.com")
   expect(built["CLOUDFLARE_API_TOKEN"]).toBeUndefined()
   expect(built["EMAIL_AUTH_SECRET"]).toBeUndefined()
+  expect(built["ALCHEMY_STATE_PASSPHRASE"]).toBeUndefined()
   expect(built["DEMO_URL"]).toBe(worker.url.origin)
   expect(built["CLOUDFLARE_ACCOUNT_ID"]).toBe("account")
 
@@ -114,6 +115,7 @@ test("builds with the settings but no secret, then deploys with the keyring's to
   expect(deployed["CLOUDFLARE_API_TOKEN"]).toBe("worker-token")
   expect(deployed["CLOUDFLARE_ACCOUNT_ID"]).toBe("account")
   expect(deployed["EMAIL_AUTH_SECRET"]).toBe("signing-secret")
+  expect(deployed["ALCHEMY_STATE_PASSPHRASE"]).toBe("state-passphrase")
   expect(deployed["PUSH_TOKEN"]).toBeUndefined()
   expect(deployed["PUBLIC_URL"]).toBe("https://demo.example.com")
   expect(deployed["DEMO_URL"]).toBe(worker.url.origin)

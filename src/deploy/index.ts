@@ -4,4 +4,5 @@ export { make, reportFailure, type AppSecret, type DeployOptions, type Verificat
 export { DeployError, type CommandLine } from "./process.ts"
 export { run } from "./run.ts"
 export { settingsPath, type Settings, type SettingsSchema } from "./settings.ts"
+export { StatePassphrase } from "./state.ts"
 export { commitVersion, workerVersion } from "./version.ts"
