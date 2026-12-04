@@ -5,7 +5,7 @@ import { delimiter, join } from "node:path"
 import { BunServices } from "@effect/platform-bun"
 import { Effect, Option } from "effect"
 import { Command } from "effect/cli"
-import { install } from "../src/systemd/index.ts"
+import { install, serviceCommand } from "../src/systemd/index.ts"
 import { firstAutomaticPort, Publication, publicUrl, serve, serveOnFreePort, tailnetUrl, tailscaleCommand, terminalQrCode, unserve, unserveIfOurs, urlFromDnsName } from "../src/tailscale/index.ts"
 import { qrMatrix } from "../src/tailscale/qr-matrix.ts"
 
@@ -206,10 +206,27 @@ test.skipIf(live)("Publication.onDemand leaves the server unpublished, not faile
 test.skipIf(live)("a service whose tailscale port serves another app fails to install before writing its unit", async () => {
   existingMappings({ 8443: "http://127.0.0.1:7300" })
   const unitDir = mkdtempSync(join(root, "units-"))
-  const config = { name: "memo", description: "memo", run: Effect.void, unitDir, tailscale: { serverPort: 3000, tailscalePort: 8443 } }
+  const config = { name: "memo", description: "memo", run: Effect.void, unitDir, port: 3000, tailscalePort: 8443 }
   const error = await run(Effect.flip(install(config)))
   expect(error.message).toContain("https port 8443 already serves http://127.0.0.1:7300")
   expect(existsSync(join(unitDir, "memo.service"))).toBe(false)
+})
+
+const runServiceCli = (args: ReadonlyArray<string>, ports: { readonly port: number; readonly tailscalePort?: number } = { port: 3000, tailscalePort: 8443 }) => {
+  const service = serviceCommand({ name: "memo", description: "memo", run: Effect.void, ...ports })
+  return captureLogs(() => run(Command.runWith(service, { version: "0.0.0" })(args)))
+}
+
+test.skipIf(live)("service url prints the URL and its QR code, and only the URL with --no-qr", async () => {
+  const withQr = await runServiceCli(["url"])
+  expect(withQr).toStartWith("https://box.tail.ts.net:8443\n")
+  expect(withQr).toContain("▄")
+  expect(await runServiceCli(["url", "--no-qr"])).toBe("https://box.tail.ts.net:8443")
+})
+
+test.skipIf(live)("service url is the local one when the service is not published on the tailnet", async () => {
+  expect(await runServiceCli(["url", "--no-qr"], { port: 3000 })).toBe("http://127.0.0.1:3000")
+  expect(calledWith()).toEqual([])
 })
 
 // On the real tailnet, on an HTTPS port no app uses; needs tailscale up with this user as operator.

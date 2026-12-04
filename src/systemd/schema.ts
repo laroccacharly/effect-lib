@@ -1,5 +1,4 @@
 import type { Effect } from "effect"
-import type { Ports } from "../tailscale/tailscale.ts"
 
 export type Restart = "no" | "always" | "on-success" | "on-failure" | "on-abnormal" | "on-abort" | "on-watchdog"
 
@@ -18,10 +17,12 @@ export interface ServiceConfig<E = never, R = never> {
   // Added to the user manager's environment, not your shell's; only for what the service needs, e.g. a minimal PATH.
   // Keep secrets out: the unit is a plain file, so use extra.service.EnvironmentFile with a 0o600 file instead.
   readonly environment?: Readonly<Record<string, string>>
-  // Publishes the service on the tailnet: install and reinstall map the HTTPS port to the server port, uninstall removes
-  // the mapping and status prints the URL. Tailscale keeps the mapping across restarts of either side, so the service
-  // itself never touches Tailscale and starts whether or not it is up.
-  readonly tailscale?: Ports
+  // The port the service's server listens on at 127.0.0.1; adds the url subcommand, and status prints the URL.
+  readonly port?: number
+  // Publishes the server on the tailnet at this HTTPS port; needs port. Install and reinstall map it to the server port,
+  // uninstall removes the mapping, and url and status print the tailnet URL instead of the local one. Tailscale keeps the
+  // mapping across restarts of either side, so the service itself never touches Tailscale and starts whether or not it is up.
+  readonly tailscalePort?: number
   // Defaults to on-failure, after 30 seconds.
   readonly restart?: Restart
   readonly restartSec?: number

@@ -4,7 +4,7 @@ import { ChildProcess, type ChildProcessSpawner } from "effect/process"
 import { runToEnd } from "../shared/process.ts"
 import type { TailscaleError } from "../tailscale/tailscale.ts"
 import type { ServiceConfig } from "./schema.ts"
-import { logTailnetUrl, publishOnTailnet, unpublishFromTailnet } from "./tailnet.ts"
+import { logServiceUrls, publishOnTailnet, unpublishFromTailnet } from "./tailnet.ts"
 import { execStart, startsAtLogin, unitFile, unitName, unitPath } from "./unit.ts"
 
 export class SystemdServiceError extends Schema.TaggedError<SystemdServiceError>()("SystemdServiceError", {
@@ -70,6 +70,9 @@ const validateConfig = <E, R>(config: ServiceConfig<E, R>): Effect.Effect<void, 
   }
   if (config.run === undefined && config.script === undefined) {
     return Effect.fail(new SystemdServiceError({ message: "pass run, the Effect the service runs" }))
+  }
+  if (config.tailscalePort !== undefined && config.port === undefined) {
+    return Effect.fail(new SystemdServiceError({ message: "tailscalePort needs port, the server port it publishes" }))
   }
   if (config.script !== undefined && !isAbsolute(config.script)) {
     return Effect.fail(new SystemdServiceError({ message: `script must be an absolute path, got ${config.script}` }))
@@ -160,6 +163,6 @@ export const status: <E, R>(config: ServiceConfig<E, R>, lines?: number) => Effe
     return false
   }
   yield* systemctl(["status", "--no-pager", `--lines=${lines}`, unitName(config)], true)
-  yield* logTailnetUrl(config)
+  yield* logServiceUrls(config)
   return true
 })
