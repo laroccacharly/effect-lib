@@ -164,3 +164,6 @@ export const publicUrl: (tailscalePort: number) => Effect.Effect<string, Tailsca
   const parsed = yield* decodeOutput(StatusJson, ["status", "--json"])
   return urlFromDnsName(parsed.Self.DNSName, tailscalePort)
 })
+
+// The URL, or none while tailscale is stopped or logged out, for a health endpoint or a status line that must not fail.
+export const tailnetUrl = (tailscalePort: number): Effect.Effect<Option.Option<string>, never, Spawner> => Effect.option(publicUrl(tailscalePort))

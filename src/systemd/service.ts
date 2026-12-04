@@ -2,7 +2,9 @@ import { delimiter, dirname, isAbsolute, join, sep } from "node:path"
 import { Effect, FileSystem, Schema } from "effect"
 import { ChildProcess, type ChildProcessSpawner } from "effect/process"
 import { runToEnd } from "../shared/process.ts"
+import type { TailscaleError } from "../tailscale/tailscale.ts"
 import type { ServiceConfig } from "./schema.ts"
+import { logTailnetUrl, publishOnTailnet, unpublishFromTailnet } from "./tailnet.ts"
 import { execStart, startsAtLogin, unitFile, unitName, unitPath } from "./unit.ts"
 
 export class SystemdServiceError extends Schema.TaggedError<SystemdServiceError>()("SystemdServiceError", {
@@ -95,24 +97,28 @@ const startCommand = <E, R>(config: ServiceConfig<E, R>) => {
   return ["start", unitName(config)]
 }
 
-// Writes the unit, then starts it, enabling it first unless startAtLogin is false; fails when it is already installed.
-export const install: <E, R>(config: ServiceConfig<E, R>) => Effect.Effect<void, SystemdServiceError, Services> = Effect.fn("install")(function* install<E, R>(
+// Publishes it on the tailnet when configured, before the unit, so a taken port leaves nothing half installed.
+// Then writes the unit and starts it, enabling it first unless startAtLogin is false; fails when it is already installed.
+export const install: <E, R>(config: ServiceConfig<E, R>) => Effect.Effect<void, SystemdServiceError | TailscaleError, Services> = Effect.fn("install")(function* install<E, R>(
   config: ServiceConfig<E, R>
 ) {
   yield* validateConfig(config)
   if (yield* isInstalled(config)) {
     return yield* new SystemdServiceError({ message: `${unitPath(config)} already exists; reinstall instead` })
   }
+  yield* publishOnTailnet(config)
   yield* writeUnit(config)
   yield* systemctl(startCommand(config))
   yield* Effect.logInfo(`Installed and started ${unitName(config)}; follow it with \`journalctl --user -u ${config.name} -f\``)
 })
 
-// Rewrites the unit, then restarts it, enabling it first unless startAtLogin is false, whether or not it was installed.
-export const reinstall: <E, R>(config: ServiceConfig<E, R>) => Effect.Effect<void, SystemdServiceError, Services> = Effect.fn("reinstall")(function* reinstall<E, R>(
+// Publishes it on the tailnet again when configured, which restores a removed mapping, rewrites the unit, then
+// restarts it, enabling it first unless startAtLogin is false, whether or not it was installed.
+export const reinstall: <E, R>(config: ServiceConfig<E, R>) => Effect.Effect<void, SystemdServiceError | TailscaleError, Services> = Effect.fn("reinstall")(function* reinstall<E, R>(
   config: ServiceConfig<E, R>
 ) {
   yield* validateConfig(config)
+  yield* publishOnTailnet(config)
   yield* writeUnit(config)
   if (startsAtLogin(config)) {
     yield* systemctl(["enable", unitName(config)])
@@ -138,6 +144,7 @@ export const uninstall: <E, R>(config: ServiceConfig<E, R>) => Effect.Effect<boo
   yield* systemctl(["disable", "--now", unitName(config)])
   yield* fs.remove(unitPath(config)).pipe(Effect.mapError((cause) => new SystemdServiceError({ message: `could not remove ${unitPath(config)}: ${cause.message}` })))
   yield* systemctl(["daemon-reload"])
+  yield* unpublishFromTailnet(config)
   yield* Effect.logInfo(`Stopped and removed ${unitName(config)}`)
   return true
 })
@@ -153,5 +160,6 @@ export const status: <E, R>(config: ServiceConfig<E, R>, lines?: number) => Effe
     return false
   }
   yield* systemctl(["status", "--no-pager", `--lines=${lines}`, unitName(config)], true)
+  yield* logTailnetUrl(config)
   return true
 })

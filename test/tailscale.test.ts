@@ -3,9 +3,10 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os"
 import { delimiter, join } from "node:path"
 import { BunServices } from "@effect/platform-bun"
-import { Effect } from "effect"
+import { Effect, Option } from "effect"
 import { Command } from "effect/cli"
-import { firstAutomaticPort, publicUrl, serve, serveOnFreePort, tailscaleCommand, terminalQrCode, unserve, unserveIfOurs, urlFromDnsName } from "../src/tailscale/index.ts"
+import { install } from "../src/systemd/index.ts"
+import { firstAutomaticPort, Publication, publicUrl, serve, serveOnFreePort, tailnetUrl, tailscaleCommand, terminalQrCode, unserve, unserveIfOurs, urlFromDnsName } from "../src/tailscale/index.ts"
 import { qrMatrix } from "../src/tailscale/qr-matrix.ts"
 
 const run = <A, E>(effect: Effect.Effect<A, E, BunServices.BunServices>) => Effect.runPromise(Effect.provide(effect, BunServices.layer))
@@ -51,6 +52,7 @@ writeFileSync(
   join(root, "tailscale"),
   `#!/bin/sh
 echo "$*" >> ${calls}
+if [ -f ${root}/down ]; then echo "Tailscale is stopped." >&2; exit 1; fi
 echo "Warning: client version differs from tailscaled" >&2
 case "$*" in
   "status --json") echo '{"Self":{"DNSName":"box.tail.ts.net."}}' ;;
@@ -173,6 +175,41 @@ test.skipIf(live)("unserveIfOurs turns off the port only while it still serves t
   expect(await run(unserveIfOurs({ serverPort: 3000, tailscalePort: firstAutomaticPort }))).toBe(false)
   expect(await run(unserveIfOurs({ serverPort: 7300, tailscalePort: firstAutomaticPort }))).toBe(true)
   expect(calledWith().filter((call) => call.endsWith(" off"))).toEqual([`serve --https=${firstAutomaticPort} --set-path=/ off`])
+})
+
+// Simulates a stopped tailscaled for the duration of the action.
+const whileTailscaleIsDown = async <A>(action: () => Promise<A>) => {
+  writeFileSync(join(root, "down"), "")
+  try {
+    return await action()
+  } finally {
+    rmSync(join(root, "down"))
+  }
+}
+
+test.skipIf(live)("tailnetUrl is none while tailscale is down", async () => {
+  expect(await run(tailnetUrl(8443))).toEqual(Option.some("https://box.tail.ts.net:8443"))
+  expect(await whileTailscaleIsDown(() => run(tailnetUrl(8443)))).toEqual(Option.none())
+})
+
+const publishedUrl = (serverPort: number) => run(Publication.use((publication) => Effect.succeed(publication.url)).pipe(Effect.provide(Publication.onDemand(serverPort))))
+
+test.skipIf(live)("Publication.onDemand publishes while the layer lives, then removes the mapping", async () => {
+  expect(await publishedUrl(3000)).toEqual(Option.some(`https://box.tail.ts.net:${firstAutomaticPort}`))
+  expect(calledWith().filter((call) => call.endsWith(" off"))).toEqual([`serve --https=${firstAutomaticPort} --set-path=/ off`])
+})
+
+test.skipIf(live)("Publication.onDemand leaves the server unpublished, not failed, while tailscale is down", async () => {
+  expect(await whileTailscaleIsDown(() => publishedUrl(3000))).toEqual(Option.none())
+})
+
+test.skipIf(live)("a service whose tailscale port serves another app fails to install before writing its unit", async () => {
+  existingMappings({ 8443: "http://127.0.0.1:7300" })
+  const unitDir = mkdtempSync(join(root, "units-"))
+  const config = { name: "memo", description: "memo", run: Effect.void, unitDir, tailscale: { serverPort: 3000, tailscalePort: 8443 } }
+  const error = await run(Effect.flip(install(config)))
+  expect(error.message).toContain("https port 8443 already serves http://127.0.0.1:7300")
+  expect(existsSync(join(unitDir, "memo.service"))).toBe(false)
 })
 
 // On the real tailnet, on an HTTPS port no app uses; needs tailscale up with this user as operator.
