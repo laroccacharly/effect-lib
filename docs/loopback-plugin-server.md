@@ -1,53 +1,70 @@
 # Loopback Plugin Server Support in `effect-lib/portless`
 
-> Draft design note for adding reusable local HTTP server discovery and loopback request protection to `effect-lib/portless`.
+Design and usage guide for local HTTP server registration, discovery, lifecycle logging, and loopback request protection in `effect-lib/portless`.
 
 ## Problem
 
-Omarchy bar widgets (Quickshell / QML) work cleanest when they talk to a long-lived `systemd` user daemon over HTTP using QML's built-in `XMLHttpRequest` (the pattern used in `poe-trade-plugin`):
+Omarchy bar widgets (Quickshell / QML) work cleanest when they talk to a long-lived `systemd` user daemon over HTTP using QML's built-in `XMLHttpRequest`:
 
 - No shelling out to a CLI (`Process { command: ["my-cli", ...] }`), so the widget never depends on `omarchy-shell`'s `PATH` or `bun link` shims.
 - No shelling out to `curl --unix-socket` for every poll/action (which QML needs for Unix domain sockets).
 - The daemon is started by `effect-lib/systemd` using `stableBun()` and owns all state, background work, and config writes.
 
-`effect-lib/portless` already provides `LocalServer` + `layer()` to bind `127.0.0.1:0` (OS-assigned ephemeral port, zero port collisions). However, every daemon that uses it for a local widget or CLI currently has to hand-roll two pieces:
+Daemons also need one central place to register their live URL, prune crashed instances, inspect running services from the CLI, and protect loopback endpoints from browser CSRF and DNS rebinding.
 
-1. **Publishing and discovering the runtime URL** (`$XDG_RUNTIME_DIR/<name>.url`).
-2. **Protecting loopback endpoints from browser CSRF and DNS rebinding.**
+## Architecture
 
-## Proposed Additions to `effect-lib/portless`
+### 1. Centralized SQLite Registry + Hybrid `.url` Projection
 
-### 1. Runtime URL Announcement & Discovery
+- **Single source of truth:** SQLite (`bun:sqlite`, WAL mode, `busy_timeout = 5000`) at `$XDG_STATE_HOME/portless/registry.sqlite` (`0o700` directory, `0o600` file).
+  - `services(name TEXT PRIMARY KEY, instance_id TEXT NOT NULL, url TEXT NOT NULL, pid INTEGER NOT NULL, started_at INTEGER NOT NULL)`
+  - `events(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, instance_id TEXT NOT NULL, kind TEXT NOT NULL, detail TEXT, at INTEGER NOT NULL)`
+- **Hybrid `.url` projection for QML/Quickshell:** QML cannot read SQLite directly, so `serve(name)` and `register(name, url)` also atomically write `${url}\n` to `$XDG_RUNTIME_DIR/<name>.url` (`0o600`, temp file + rename) and remove it on scope close only if the inode still matches.
+- **Lifecycle logging by default:** `started` on registration, `stopped` on scope exit, and `stale` whenever a lookup or listing prunes a dead PID (`process.kill(pid, 0)` throws `ESRCH`). Individual HTTP requests are not logged unless opted in.
+- **Replacement safety:** Every registration generates a unique `instance_id` and records the `.url` inode. When an older process exits after a replacement has already started, its finalizer deletes only its own `instance_id` row and only its own `.url` inode, leaving the replacement intact.
 
-Add a small scoped layer/helper that publishes `LocalServer.url` to `$XDG_RUNTIME_DIR/<name>.url` and cleans it up on shutdown:
-
-- **Write atomically on startup:** create `$XDG_RUNTIME_DIR` if needed, write `${url}\n` via a temp file + rename with mode `0600`.
-- **Safe cleanup on shutdown:** record the file's inode (just like `socket-server.ts` already does) and remove it in a finalizer only if the inode still matches — so a restarting replacement server's URL file is never deleted by an exiting old process.
-- **Composable helpers (`urlPath(name, runtimeDir?)`, `announce(name, options?)`, `announceUrl(url, path)`):** let servers announce a `LocalServer` after routes are bound or announce a custom/fixed URL while keeping the same atomic write and inode-safe cleanup.
-- **Client helper (`readUrl(name, options?)`):** reads `$XDG_RUNTIME_DIR/<name>.url` and returns `Option<string>` (failing with `PortlessError` on I/O errors other than missing files) so both CLIs and tests discover the running server without hardcoding a port.
-
-Sketch:
+### 2. Public API
 
 ```ts
 import * as Portless from "effect-lib/portless"
 
-// Server: binds 127.0.0.1:0, writes $XDG_RUNTIME_DIR/my-app.url, removes it on exit.
-const serverLayer = Portless.published("my-app") // provides LocalServer + HttpServer
+// Ephemeral 127.0.0.1:0 server registered in SQLite + projected to $XDG_RUNTIME_DIR/my-app.url.
+const serverLayer = Portless.serve("my-app") // provides LocalServer | HttpServer
 
-// CLI / client:
+// Anonymous ephemeral server (no registry entry or .url file).
+const anonymousLayer = Portless.serve()
+
+// Fixed-port or externally bound server registered for the current Scope.
+yield* Portless.register("stt", "http://127.0.0.1:4318/")
+
+// Client discovery (reads SQLite and prunes dead PIDs automatically).
 const url = yield* Portless.readUrl("my-app")
+const liveServices = yield* Portless.list()
+const recentEvents = yield* Portless.events("my-app", { limit: 20 })
+
+// Opt-in custom, connection, or HTTP request tracking in SQLite.
+yield* Portless.recordEvent("my-app", "reload", "config updated")
+yield* Portless.trackConnection("my-app", "widget-1")
+const trackedRoute = Portless.trackRequests("my-app")(Portless.loopbackOnly(handler))
 ```
 
-On the QML side, the widget reads `$XDG_RUNTIME_DIR/<name>.url` with a `FileView` (`watchChanges: true`) and sends native `XMLHttpRequest` calls to `serverUrl + path` (zero child processes).
+On the QML side, a widget reads `$XDG_RUNTIME_DIR/<name>.url` with a `FileView` (`watchChanges: true`) and sends native `XMLHttpRequest` calls to `serverUrl + path` with zero child processes.
 
-### 2. Loopback Mutation Guard
+### 3. CLI Inspection (`elib portless`)
+
+```sh
+elib portless ls              # live services with URL, PID, and uptime
+elib portless ls --json
+elib portless events [name]   # recent lifecycle and tracking events
+elib portless events stt --limit 20 --json
+```
+
+### 4. Loopback Mutation Guard
 
 Binding to `127.0.0.1` prevents remote network access, **not** access from a malicious web page open in the user's browser:
 
 - **Cross-origin CSRF:** a browser page can fire simple `POST` requests to `http://127.0.0.1:<port>/...` without a CORS preflight. Browsers always attach an `Origin` header; native CLI `fetch` and Qt `XMLHttpRequest` do not.
 - **DNS rebinding:** a page served from `evil.example` that rebinds to `127.0.0.1` can send requests with `Host: evil.example:<port>`.
-
-Add a small reusable `HttpRouter` guard in `effect-lib/portless`:
 
 ```ts
 // Rejects requests with a browser `Origin` header or a non-loopback `Host` header (403).
@@ -65,6 +82,6 @@ Behavior:
 
 | Transport | Best for | Trade-off |
 | --- | --- | --- |
-| `Portless.published(name)` (`127.0.0.1:0` + `.url` file) | Widget-first daemons (`poe-trade-plugin`) | Native QML `XMLHttpRequest`, zero port conflicts, needs `loopbackOnly` |
-| Fixed `127.0.0.1:<port>` (`stt-server`) | Daemons with external/API clients | Stable URL without a discovery file, still uses `loopbackOnly` on mutations |
+| `Portless.serve(name)` (`127.0.0.1:0` + SQLite + `.url`) | Widget-first daemons (`poe-trade-plugin`) | Native QML `XMLHttpRequest`, zero port conflicts, needs `loopbackOnly` |
+| Fixed `127.0.0.1:<port>` + `Portless.register(name, url)` (`stt-server`) | Daemons with external/API clients | Stable URL plus centralized registry visibility, still uses `loopbackOnly` |
 | `Portless.socketServer(path)` (`0600` Unix socket) | Single-user private daemons (`agy-usage`) | Kernel-enforced user isolation, but QML must shell out to `curl --unix-socket` |

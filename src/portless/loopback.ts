@@ -23,7 +23,7 @@ const rejectionFor = (request: HttpServerRequest.HttpServerRequest): Option.Opti
   return Option.none()
 }
 
-const runHandler = <E, R>(
+export const runRouteHandler = <E, R>(
   handler: LoopbackHandler<E, R>,
   request: HttpServerRequest.HttpServerRequest
 ): Effect.Effect<HttpServerResponse.HttpServerResponse, E, R> => {
@@ -41,6 +41,6 @@ export const loopbackOnly =
   <E = never, R = never>(handler: LoopbackHandler<E, R>) =>
   (request: HttpServerRequest.HttpServerRequest): Effect.Effect<HttpServerResponse.HttpServerResponse, E, R> =>
     Option.match(rejectionFor(request), {
-      onNone: () => runHandler(handler, request),
+      onNone: () => runRouteHandler(handler, request),
       onSome: (response) => Effect.succeed(response),
     })
