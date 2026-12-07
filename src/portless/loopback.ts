@@ -23,7 +23,7 @@ const rejectionFor = (request: HttpServerRequest.HttpServerRequest): Option.Opti
   return Option.none()
 }
 
-export const runRouteHandler = <E, R>(
+const runRouteHandler = <E, R>(
   handler: LoopbackHandler<E, R>,
   request: HttpServerRequest.HttpServerRequest
 ): Effect.Effect<HttpServerResponse.HttpServerResponse, E, R> => {

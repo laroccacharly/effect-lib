@@ -20,33 +20,37 @@ Daemons also need one central place to register their live URL, prune crashed in
   - `services(name TEXT PRIMARY KEY, instance_id TEXT NOT NULL, url TEXT NOT NULL, pid INTEGER NOT NULL, started_at INTEGER NOT NULL)`
   - `events(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, instance_id TEXT NOT NULL, kind TEXT NOT NULL, detail TEXT, at INTEGER NOT NULL)`
 - **Hybrid `.url` projection for QML/Quickshell:** QML cannot read SQLite directly, so `serve(name)` and `register(name, url)` also atomically write `${url}\n` to `$XDG_RUNTIME_DIR/<name>.url` (`0o600`, temp file + rename) and remove it on scope close only if the inode still matches.
-- **Lifecycle logging by default:** `started` on registration, `stopped` on scope exit, and `stale` whenever a lookup or listing prunes a dead PID (`process.kill(pid, 0)` throws `ESRCH`). Individual HTTP requests are not logged unless opted in.
+- **Lifecycle logging:** `started` on registration, `stopped` on scope exit, and `stale` whenever a lookup or listing prunes a dead PID (`process.kill(pid, 0)` throws `ESRCH`). Services add their own events with `record`.
+- **One URL form:** a trailing slash is dropped on registration, so clients append paths like `/v1/settings` directly.
 - **Replacement safety:** Every registration generates a unique `instance_id` and records the `.url` inode. When an older process exits after a replacement has already started, its finalizer deletes only its own `instance_id` row and only its own `.url` inode, leaving the replacement intact.
 
 ### 2. Public API
 
+Everything that touches the registry goes through the `Registry` service. A library never provides it: the app does, with `registryLayer()` (XDG paths) or `registryLayer({ stateHome, runtimeDir })` in tests.
+
 ```ts
 import * as Portless from "effect-lib/portless"
 
-// Ephemeral 127.0.0.1:0 server registered in SQLite + projected to $XDG_RUNTIME_DIR/my-app.url.
-const serverLayer = Portless.serve("my-app") // provides LocalServer | HttpServer
+// Ephemeral 127.0.0.1:0 server, registered as "my-app" for the layer's lifetime; provides LocalServer and HttpServer.
+const serverLayer = Portless.serve("my-app").pipe(Layer.provide(Portless.registryLayer()))
 
-// Anonymous ephemeral server (no registry entry or .url file).
+// Anonymous ephemeral server: no registry entry or .url file, no Registry needed.
 const anonymousLayer = Portless.serve()
 
-// Fixed-port or externally bound server registered for the current Scope.
-yield* Portless.register("stt", "http://127.0.0.1:4318/")
+// A server bound some other way (Bun.serve, a fixed port), registered for the current Scope.
+const registry = yield* Portless.Registry
+yield* registry.register("stt", server.url.href)
 
-// Client discovery (reads SQLite and prunes dead PIDs automatically).
-const url = yield* Portless.readUrl("my-app")
-const liveServices = yield* Portless.list()
-const recentEvents = yield* Portless.events("my-app", { limit: 20 })
-
-// Opt-in custom, connection, or HTTP request tracking in SQLite.
-yield* Portless.recordEvent("my-app", "reload", "config updated")
-yield* Portless.trackConnection("my-app", "widget-1")
-const trackedRoute = Portless.trackRequests("my-app")(Portless.loopbackOnly(handler))
+// Discovery and inspection; dead PIDs are pruned on read.
+const url = yield* registry.lookup("my-app") // Option<string>
+const live = yield* registry.list
+const recent = yield* registry.events({ name: "my-app", limit: 20 })
+yield* registry.record("my-app", "reload", "config updated")
 ```
+
+`ServiceEntry` and `RegistryEvent` are Schemas, so their JSON form (`detail` as `null` when absent) is the one `elib portless --json` prints. Failures are `RegistryError` (SQLite) and `UrlFileError` (the `.url` file).
+
+Clients without effect-lib (QML, a shell script, a small CLI that must start fast) read `$XDG_RUNTIME_DIR/<name>.url` directly.
 
 On the QML side, a widget reads `$XDG_RUNTIME_DIR/<name>.url` with a `FileView` (`watchChanges: true`) and sends native `XMLHttpRequest` calls to `serverUrl + path` with zero child processes.
 
@@ -55,7 +59,7 @@ On the QML side, a widget reads `$XDG_RUNTIME_DIR/<name>.url` with a `FileView` 
 ```sh
 elib portless ls              # live services with URL, PID, and uptime
 elib portless ls --json
-elib portless events [name]   # recent lifecycle and tracking events
+elib portless events [name]   # recent lifecycle and custom events
 elib portless events stt --limit 20 --json
 ```
 
@@ -83,5 +87,5 @@ Behavior:
 | Transport | Best for | Trade-off |
 | --- | --- | --- |
 | `Portless.serve(name)` (`127.0.0.1:0` + SQLite + `.url`) | Widget-first daemons (`poe-trade-plugin`) | Native QML `XMLHttpRequest`, zero port conflicts, needs `loopbackOnly` |
-| Fixed `127.0.0.1:<port>` + `Portless.register(name, url)` (`stt-server`) | Daemons with external/API clients | Stable URL plus centralized registry visibility, still uses `loopbackOnly` |
+| `Bun.serve({ port: 0 })` + `registry.register(name, url)` (`stt-server`) | Daemons that own their `Bun.serve` | Same discovery as `serve(name)`; clients read the `.url` file or `registry.lookup` |
 | `Portless.socketServer(path)` (`0600` Unix socket) | Single-user private daemons (`agy-usage`) | Kernel-enforced user isolation, but QML must shell out to `curl --unix-socket` |

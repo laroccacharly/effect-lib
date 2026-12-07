@@ -3,10 +3,22 @@ import { Schema } from "effect"
 export const CROSS_ORIGIN_MESSAGE = "Cross-origin requests are not allowed"
 export const NON_LOOPBACK_HOST_MESSAGE = "Non-loopback Host header is not allowed"
 
-export class PortlessError extends Schema.TaggedError<PortlessError>()("PortlessError", {
+// The SQLite registry could not be opened, read or written.
+export class RegistryError extends Schema.TaggedError<RegistryError, { readonly brand: unique symbol }>()("RegistryError", {
   path: Schema.String,
-  message: Schema.String,
-}) {}
+  cause: Schema.String,
+}) {
+  override get message(): string {
+    return `portless registry ${this.path} failed: ${this.cause}`
+  }
+}
 
-export const portlessFailure = (path: string, action: string) => <C>(cause: C) =>
-  new PortlessError({ path, message: `could not ${action} ${path}: ${String(cause)}` })
+// The `<name>.url` file QML and other light clients read could not be written.
+export class UrlFileError extends Schema.TaggedError<UrlFileError, { readonly brand: unique symbol }>()("UrlFileError", {
+  path: Schema.String,
+  cause: Schema.String,
+}) {
+  override get message(): string {
+    return `could not write ${this.path}: ${this.cause}`
+  }
+}

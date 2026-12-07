@@ -37,8 +37,10 @@ afterEach(async () => {
 // Saves a record holding a secret, then reads the secret back through a store built again, as the next deploy would.
 const saveThenRead = Effect.gen(function* () {
   // State holds the store's cached construction.
-  yield* (yield* yield* State).set({ ...scope, fqn: "Worker", value: record })
-  const read = yield* (yield* yield* State).get({ ...scope, fqn: "Worker" })
+  const storeFactory = yield* State
+  const store = yield* storeFactory
+  yield* store.set({ ...scope, fqn: "Worker", value: record })
+  const read = yield* store.get({ ...scope, fqn: "Worker" })
   if (!isResourceState(read) || read.attr === undefined) {
     return ""
   }

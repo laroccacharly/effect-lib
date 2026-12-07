@@ -144,22 +144,25 @@ const buildThenAlchemy = Effect.fnUntraced(function* buildThenAlchemy<S extends 
   return version
 })
 
-const deploy = <S extends Settings>(plan: Plan<S>, adopting: boolean): Step =>
-  Effect.gen(function* deploy() {
-    const version = yield* buildThenAlchemy(plan, ["deploy", "--yes", ...adoptArguments(adopting)])
-    yield* Option.match(plan.verification, { onNone: () => Effect.void, onSome: ({ wait }) => wait({ version }) })
-  })
+const deploy = Effect.fn("deploy.run")(function* <S extends Settings>(
+  plan: Plan<S>,
+  adopting: boolean
+): Effect.fn.Return<void, DeployError | CredentialsError | JsonStoreError, Services> {
+  const version = yield* buildThenAlchemy(plan, ["deploy", "--yes", ...adoptArguments(adopting)])
+  yield* Option.match(plan.verification, { onNone: () => Effect.void, onSome: ({ wait }) => wait({ version }) })
+})
 
 const showPlan = <S extends Settings>(plan: Plan<S>, adopting: boolean): Step => Effect.asVoid(buildThenAlchemy(plan, ["plan", ...adoptArguments(adopting)]))
 
 const check = ({ wait }: Verification): Step => commitVersion().pipe(Effect.flatMap((version) => wait({ version })))
 
 // No --yes: alchemy shows what it would delete and asks first.
-const destroy = <S extends Settings>(plan: Plan<S>): Step =>
-  Effect.gen(function* destroy() {
-    const env = yield* environments(plan)
-    yield* alchemy(["destroy", ...plan.stage], env.alchemy)
-  })
+const destroy = Effect.fn("deploy.destroy")(function* <S extends Settings>(
+  plan: Plan<S>
+): Effect.fn.Return<void, DeployError | CredentialsError | JsonStoreError, Services> {
+  const env = yield* environments(plan)
+  yield* alchemy(["destroy", ...plan.stage], env.alchemy)
+})
 
 type Credentials = ReturnType<typeof makeCredentials>
 

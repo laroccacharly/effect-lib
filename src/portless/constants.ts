@@ -15,9 +15,6 @@ export const DEFAULT_EVENTS_LIMIT = 50
 export const EVENT_KIND_STARTED = "started"
 export const EVENT_KIND_STOPPED = "stopped"
 export const EVENT_KIND_STALE = "stale"
-export const EVENT_KIND_REQUEST = "request"
-export const EVENT_KIND_CONNECTED = "connected"
-export const EVENT_KIND_DISCONNECTED = "disconnected"
 
 export const FORBIDDEN_STATUS = 403
 export const LOOPBACK_HOST = /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/iu

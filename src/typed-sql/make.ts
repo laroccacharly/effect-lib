@@ -16,12 +16,14 @@ export type RowOf<S> = S extends (...args: never) => Effect.Effect<ReadonlyArray
 
 export type TypedSql<DB extends DatabaseShape> = <const Q extends string>(query: Check<DB, Q> & Q) => Statement<Analyze<DB, Q>>
 
-const run = (query: string, params: Readonly<Record<string, SqlValue>>) =>
-  Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient
-    const compiled = compile(query, params)
-    return yield* sql.unsafe<object>(compiled.text, compiled.values)
-  })
+const run = Effect.fn("typedSql.run")(function* (
+  query: string,
+  params: Readonly<Record<string, SqlValue>>
+): Effect.fn.Return<ReadonlyArray<object>, SqlError.SqlError, SqlClient.SqlClient> {
+  const sql = yield* SqlClient.SqlClient
+  const compiled = compile(query, params)
+  return yield* sql.unsafe<object>(compiled.text, compiled.values)
+})
 
 // Rows are typed from the query, not decoded: the migrations that `migrate` applies are what keeps them true.
 export const make = <DB extends DatabaseShape>(): TypedSql<DB> =>

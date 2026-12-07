@@ -90,10 +90,10 @@ const formatValue = (value: Schema.Json) => {
 }
 
 // Prints the stored value as it is saved, or says the file does not exist yet.
-export const list: <A, I>(store: JsonStore<A>, schema: Schema.Codec<A, I>) => Effect.Effect<void, JsonStoreError, FileSystem.FileSystem> = Effect.fn("jsonStore.list")(function* list<A, I>(
+export const list = Effect.fn("jsonStore.list")(function* list<A, I>(
   store: JsonStore<A>,
   schema: Schema.Codec<A, I>
-) {
+): Effect.fn.Return<void, JsonStoreError, FileSystem.FileSystem> {
   const value = yield* store.load
   if (Option.isNone(value)) {
     return yield* Console.log(`${store.path} does not exist yet`)
@@ -102,10 +102,11 @@ export const list: <A, I>(store: JsonStore<A>, schema: Schema.Codec<A, I>) => Ef
 })
 
 // Prints the value at a key path as it is saved, and fails when it is not set.
-export const get: <A, I>(store: JsonStore<A>, schema: Schema.Codec<A, I>, key: string) => Effect.Effect<void, JsonStoreError, FileSystem.FileSystem> = Effect.fn("jsonStore.get")(function* get<
-  A,
-  I,
->(store: JsonStore<A>, schema: Schema.Codec<A, I>, key: string) {
+export const get = Effect.fn("jsonStore.get")(function* get<A, I>(
+  store: JsonStore<A>,
+  schema: Schema.Codec<A, I>,
+  key: string
+): Effect.fn.Return<void, JsonStoreError, FileSystem.FileSystem> {
   const value = valueAt(yield* loadEncodedObject(store, schema), pathOf(key))
   if (Option.isNone(value)) {
     return yield* new JsonStoreError({ path: store.path, reason: "missing", message: `${store.path}: ${key} is not set` })
@@ -115,9 +116,12 @@ export const get: <A, I>(store: JsonStore<A>, schema: Schema.Codec<A, I>, key: s
 
 // Sets the value at a key path, starting from an empty object when the file does not exist and creating the objects on the way, and saves only if the
 // result matches the schema.
-export const set: <A, I>(store: JsonStore<A>, schema: Schema.Codec<A, I>, key: string, text: string) => Effect.Effect<void, JsonStoreError, FileSystem.FileSystem> = Effect.fn(
-  "jsonStore.set"
-)(function* set<A, I>(store: JsonStore<A>, schema: Schema.Codec<A, I>, key: string, text: string) {
+export const set = Effect.fn("jsonStore.set")(function* set<A, I>(
+  store: JsonStore<A>,
+  schema: Schema.Codec<A, I>,
+  key: string,
+  text: string
+): Effect.fn.Return<void, JsonStoreError, FileSystem.FileSystem> {
   const encoded = yield* loadEncodedObject(store, schema)
   // Whether a part of the path is not an object does not depend on the value.
   const candidates = yield* Effect.forEach(candidateValues(text), (value) => Effect.fromResult(withValueAt(encoded, pathOf(key), value))).pipe(
@@ -130,17 +134,19 @@ export const set: <A, I>(store: JsonStore<A>, schema: Schema.Codec<A, I>, key: s
 })
 
 // Removes the value at a key path; the schema refuses it for required keys, so only optional ones can be unset.
-export const unset: <A, I>(store: JsonStore<A>, schema: Schema.Codec<A, I>, key: string) => Effect.Effect<void, JsonStoreError, FileSystem.FileSystem> = Effect.fn("jsonStore.unset")(
-  function* unset<A, I>(store: JsonStore<A>, schema: Schema.Codec<A, I>, key: string) {
-    const rest = withoutValueAt(yield* loadEncodedObject(store, schema), pathOf(key))
-    if (Option.isNone(rest)) {
-      return yield* Console.log(`${key} is not set in ${store.path}`)
-    }
-    const updated = yield* decodeWithoutExtraKeys(schema, rest.value).pipe(Effect.mapError((error) => invalid(store.path, `cannot unset ${key}: ${error.message}`)))
-    yield* store.save(updated)
-    yield* Console.log(`Unset ${key} in ${store.path}`)
+export const unset = Effect.fn("jsonStore.unset")(function* unset<A, I>(
+  store: JsonStore<A>,
+  schema: Schema.Codec<A, I>,
+  key: string
+): Effect.fn.Return<void, JsonStoreError, FileSystem.FileSystem> {
+  const rest = withoutValueAt(yield* loadEncodedObject(store, schema), pathOf(key))
+  if (Option.isNone(rest)) {
+    return yield* Console.log(`${key} is not set in ${store.path}`)
   }
-)
+  const updated = yield* decodeWithoutExtraKeys(schema, rest.value).pipe(Effect.mapError((error) => invalid(store.path, `cannot unset ${key}: ${error.message}`)))
+  yield* store.save(updated)
+  yield* Console.log(`Unset ${key} in ${store.path}`)
+})
 
 const keyArgument = Argument.String("key").pipe(Argument.withDescription("Key, or a dotted path to a nested key, like sources.mic.node"))
 

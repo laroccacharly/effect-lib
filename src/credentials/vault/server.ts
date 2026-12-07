@@ -12,16 +12,17 @@ const encodeAnswer = Schema.encodeSync(VaultAnswer)
 
 const nameOf = (url: string) => Option.fromNullishOr(SECRET_PATH.exec(new URL(url, "http://vault").pathname)?.[1]).pipe(Option.map(decodeURIComponent))
 
-const answer = <R>(lookup: (name: string) => Effect.Effect<VaultAnswer, CredentialsError, R>) =>
-  Effect.gen(function* () {
-    const request = yield* HttpServerRequest.HttpServerRequest
-    const name = nameOf(request.url)
-    if (request.method !== "GET" || Option.isNone(name)) {
-      return HttpServerResponse.text("Not found", { status: 404 })
-    }
-    const found = yield* lookup(name.value).pipe(Effect.catch((error) => Effect.succeed(VaultAnswer.cases.failed.make({ message: error.message }))))
-    return HttpServerResponse.jsonUnsafe(encodeAnswer(found))
-  })
+const answer = Effect.fn("vault.answer")(function* <R>(
+  lookup: (name: string) => Effect.Effect<VaultAnswer, CredentialsError, R>
+): Effect.fn.Return<HttpServerResponse.HttpServerResponse, never, HttpServerRequest.HttpServerRequest | R> {
+  const request = yield* HttpServerRequest.HttpServerRequest
+  const name = nameOf(request.url)
+  if (request.method !== "GET" || Option.isNone(name)) {
+    return HttpServerResponse.text("Not found", { status: 404 })
+  }
+  const found = yield* lookup(name.value).pipe(Effect.catch((error) => Effect.succeed(VaultAnswer.cases.failed.make({ message: error.message }))))
+  return HttpServerResponse.jsonUnsafe(encodeAnswer(found))
+})
 
 const noSocket = new CredentialsError({ name: "vault", reason: "keyring", message: "no socket for the vault: set XDG_RUNTIME_DIR or EFFECT_LIB_VAULT" })
 

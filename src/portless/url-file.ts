@@ -1,8 +1,10 @@
 import { chmodSync, existsSync, mkdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { dirname } from "node:path"
+import { Effect } from "effect"
 import { URL_DIRECTORY_MODE, URL_FILE_MODE } from "./constants.ts"
+import { UrlFileError } from "./errors.ts"
 
-export const inodeOf = (path: string): number | null => statSync(path, { throwIfNoEntry: false })?.ino ?? null
+const inodeOf = (path: string): number | null => statSync(path, { throwIfNoEntry: false })?.ino ?? null
 
 const ensureDirectory = (dir: string): void => {
   const existed = existsSync(dir)
@@ -12,11 +14,12 @@ const ensureDirectory = (dir: string): void => {
   }
 }
 
-export const writeUrlFile = (path: string, url: string): number => {
+// Temp file and rename, so a watcher never reads a half-written URL; returns the inode for the cleanup check.
+const writeAtomically = (path: string, url: string): number => {
   ensureDirectory(dirname(path))
-  const temporary = `${path}.${process.pid}.${crypto.randomUUID()}.tmp`
+  const temporary = `${path}.${process.pid}.tmp`
   try {
-    writeFileSync(temporary, `${url}\n`, { mode: URL_FILE_MODE, flag: "wx" })
+    writeFileSync(temporary, `${url}\n`, { mode: URL_FILE_MODE })
     chmodSync(temporary, URL_FILE_MODE)
     const { ino } = statSync(temporary)
     renameSync(temporary, path)
@@ -27,6 +30,12 @@ export const writeUrlFile = (path: string, url: string): number => {
   }
 }
 
+export const writeUrlFile = (path: string, url: string): Effect.Effect<number, UrlFileError> =>
+  Effect.try({
+    try: () => writeAtomically(path, url),
+    catch: (cause) => new UrlFileError({ path, cause: String(cause) }),
+  })
+
 export const removeUrlFileIfSameInode = (path: string, inode: number): void => {
   if (inodeOf(path) === inode) {
     rmSync(path, { force: true })
@@ -34,9 +43,5 @@ export const removeUrlFileIfSameInode = (path: string, inode: number): void => {
 }
 
 export const removeUrlFile = (path: string): void => {
-  try {
-    rmSync(path, { force: true })
-  } catch {
-    // Best-effort cleanup of stale projection files.
-  }
+  rmSync(path, { force: true })
 }

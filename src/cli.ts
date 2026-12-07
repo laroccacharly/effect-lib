@@ -7,7 +7,8 @@ import { layer } from "./credentials/keyring.ts"
 import { defaultKeyring } from "./credentials/vault/client.ts"
 import { keyringCommand } from "./keyring-command.ts"
 import { portlessCommand } from "./portless-command.ts"
+import { layer as registryLayer } from "./portless/registry.ts"
 
 const elib = Command.make("elib").pipe(Command.withSubcommands([keyringCommand, portlessCommand]))
 
-Command.run(elib, { version: packageJson.version }).pipe(Effect.provide(Layer.mergeAll(BunServices.layer, layer(defaultKeyring()))), BunRuntime.runMain)
+Command.run(elib, { version: packageJson.version }).pipe(Effect.provide(Layer.mergeAll(BunServices.layer, layer(defaultKeyring()), registryLayer())), BunRuntime.runMain)

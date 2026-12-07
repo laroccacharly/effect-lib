@@ -23,9 +23,9 @@ const Manifest = Schema.fromJsonString(Schema.Struct({ id: Schema.String }))
 export const pluginsDir = (config: PluginConfig) => config.pluginsDir ?? join(configHome(), "omarchy", "plugins")
 
 // The id comes from manifest.json, so it is read on every call instead of copied into the config.
-export const loadPlugin: (config: PluginConfig) => Effect.Effect<Plugin, OmarchyPluginError, FileSystem.FileSystem> = Effect.fn("loadPlugin")(function* loadPlugin(
+export const loadPlugin = Effect.fn("loadPlugin")(function* loadPlugin(
   config: PluginConfig
-) {
+): Effect.fn.Return<Plugin, OmarchyPluginError, FileSystem.FileSystem> {
   const fs = yield* FileSystem.FileSystem
   // Absolute, since the symlink's target is read relative to the plugins dir.
   const root = resolve(config.root)

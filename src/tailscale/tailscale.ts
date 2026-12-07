@@ -34,7 +34,7 @@ type Spawner = ChildProcessSpawner.ChildProcessSpawner
 const commandLine = (args: readonly string[]) => `tailscale ${args.join(" ")}`
 
 // Runs tailscale and returns its stdout; fails on a non-zero exit.
-const tailscale: (args: readonly string[]) => Effect.Effect<string, TailscaleError, Spawner> = Effect.fn("tailscale")(function* tailscale(args: readonly string[]) {
+const tailscale = Effect.fn("tailscale")(function* tailscale(args: readonly string[]): Effect.fn.Return<string, TailscaleError, Spawner> {
   const { stdout, stderr, code } = yield* runToEnd(ChildProcess.make("tailscale", args)).pipe(
     Effect.mapError((cause) => new TailscaleError({ message: `could not run ${commandLine(args)}: ${String(cause)}` }))
   )
@@ -102,7 +102,7 @@ const readServeStatus = Effect.suspend(() => decodeOutput(ServeStatusJson, ["ser
 const servedTarget = (tailscalePort: number) => readServeStatus.pipe(Effect.map((serveStatus) => targetOn(serveStatus, tailscalePort)))
 
 // Fails when the HTTPS port already serves something other than this server, so two apps never clobber each other.
-const ensurePortFree: (ports: Ports) => Effect.Effect<void, TailscaleError, Spawner> = Effect.fn("ensurePortFree")(function* ensurePortFree(ports: Ports) {
+const ensurePortFree = Effect.fn("ensurePortFree")(function* ensurePortFree(ports: Ports): Effect.fn.Return<void, TailscaleError, Spawner> {
   const target = yield* servedTarget(ports.tailscalePort)
   if (Option.isSome(target) && target.value !== serverTarget(ports.serverPort)) {
     return yield* new TailscaleError({
@@ -112,13 +112,13 @@ const ensurePortFree: (ports: Ports) => Effect.Effect<void, TailscaleError, Spaw
 })
 
 // Publishes the local server on the tailnet; Tailscale keeps the mapping across reboots, and rerunning it is a no-op.
-export const serve: (ports: Ports) => Effect.Effect<void, TailscaleError, Spawner> = Effect.fn("serve")(function* serve(ports: Ports) {
+export const serve = Effect.fn("serve")(function* serve(ports: Ports): Effect.fn.Return<void, TailscaleError, Spawner> {
   yield* ensurePortFree(ports)
   yield* tailscale(["serve", "--bg", `--https=${ports.tailscalePort}`, serverTarget(ports.serverPort)])
 })
 
 // Stops publishing the HTTPS port, leaving the others alone; a no-op when nothing is served on it, since `serve ... off` would fail.
-export const unserve: (tailscalePort: number) => Effect.Effect<void, TailscaleError, Spawner> = Effect.fn("unserve")(function* unserve(tailscalePort: number) {
+export const unserve = Effect.fn("unserve")(function* unserve(tailscalePort: number): Effect.fn.Return<void, TailscaleError, Spawner> {
   if (Option.isNone(yield* servedTarget(tailscalePort))) {
     return
   }
@@ -127,7 +127,9 @@ export const unserve: (tailscalePort: number) => Effect.Effect<void, TailscaleEr
 
 // Publishes the local server on the first free HTTPS port from firstAutomaticPort up, unless a port already serves it, and returns that port.
 // For servers started on demand, whose URL is printed at startup: the port, and so the URL, can change from one start to the next.
-export const serveOnFreePort: (serverPort: number) => Effect.Effect<number, TailscaleError, Spawner> = Effect.fn("serveOnFreePort")(function* serveOnFreePort(serverPort: number) {
+export const serveOnFreePort = Effect.fn("serveOnFreePort")(function* serveOnFreePort(
+  serverPort: number
+): Effect.fn.Return<number, TailscaleError, Spawner> {
   const serveStatus = yield* readServeStatus
   // Left as it is, since serving it again would drop a Funnel set on it.
   const existing = portServing(serveStatus, serverPort)
@@ -143,7 +145,9 @@ export const serveOnFreePort: (serverPort: number) => Effect.Effect<number, Tail
 })
 
 // Stops publishing the HTTPS port only while it still proxies to the server, so a port another app took since is left alone; true when it did.
-export const unserveIfOurs: (ports: Ports) => Effect.Effect<boolean, TailscaleError, Spawner> = Effect.fn("unserveIfOurs")(function* unserveIfOurs(ports: Ports) {
+export const unserveIfOurs = Effect.fn("unserveIfOurs")(function* unserveIfOurs(
+  ports: Ports
+): Effect.fn.Return<boolean, TailscaleError, Spawner> {
   const target = yield* servedTarget(ports.tailscalePort)
   if (Option.getOrUndefined(target) !== serverTarget(ports.serverPort)) {
     return false
@@ -160,7 +164,9 @@ export const status: Effect.Effect<string, TailscaleError, Spawner> = Effect.sus
 export const serveStatus: Effect.Effect<string, TailscaleError, Spawner> = Effect.suspend(() => tailscale(["serve", "status"]))
 
 // The URL the tailnet reaches the HTTPS port at, like https://pi.tailnet.ts.net:8443.
-export const publicUrl: (tailscalePort: number) => Effect.Effect<string, TailscaleError, Spawner> = Effect.fn("publicUrl")(function* publicUrl(tailscalePort: number) {
+export const publicUrl = Effect.fn("publicUrl")(function* publicUrl(
+  tailscalePort: number
+): Effect.fn.Return<string, TailscaleError, Spawner> {
   const parsed = yield* decodeOutput(StatusJson, ["status", "--json"])
   return urlFromDnsName(parsed.Self.DNSName, tailscalePort)
 })

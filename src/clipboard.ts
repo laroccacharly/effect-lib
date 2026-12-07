@@ -13,9 +13,9 @@ const clipboardCommand = () => {
 }
 
 // The text goes over stdin, so it never shows in argv. Not detached, so closing the scope leaves wl-copy's forked clipboard server alive.
-export const copyToClipboard: (text: string) => Effect.Effect<void, ClipboardError, ChildProcessSpawner.ChildProcessSpawner> = Effect.fn("copyToClipboard")(function* copyToClipboard(
+export const copyToClipboard = Effect.fn("copyToClipboard")(function* copyToClipboard(
   text: string
-) {
+): Effect.fn.Return<void, ClipboardError, ChildProcessSpawner.ChildProcessSpawner> {
   const command = clipboardCommand()
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
   const child = ChildProcess.make(command, [], { stdin: Stream.make(new TextEncoder().encode(text)), stdout: "ignore", stderr: "inherit", detached: false })

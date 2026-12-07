@@ -1,12 +1,16 @@
-import { Clock, Console, DateTime, Effect, Option } from "effect"
+import { Array as Arr, Clock, Console, DateTime, Effect, Option, Schema, String as Str } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
 import { DEFAULT_EVENTS_LIMIT } from "./portless/constants.ts"
-import type { PortlessError } from "./portless/errors.ts"
-import { events, list, type RegistryEvent, type ServiceEntry } from "./portless/registry.ts"
+import type { RegistryError } from "./portless/errors.ts"
+import { Registry } from "./portless/registry.ts"
+import { RegistryEvent, ServiceEntry } from "./portless/schema.ts"
 
 const SECONDS_PER_MINUTE = 60
 const SECONDS_PER_HOUR = 3600
 const SECONDS_PER_DAY = 86_400
+
+const encodeServicesJson = Schema.encodeSync(Schema.fromJsonString(Schema.Array(ServiceEntry), { space: 2 }))
+const encodeEventsJson = Schema.encodeSync(Schema.fromJsonString(Schema.Array(RegistryEvent), { space: 2 }))
 
 const formatUptime = (elapsedMs: number): string => {
   const totalSeconds = Math.floor(Math.max(0, elapsedMs) / 1000)
@@ -29,59 +33,40 @@ const formatUptime = (elapsedMs: number): string => {
 }
 
 const columnWidths = (headers: ReadonlyArray<string>, rows: ReadonlyArray<ReadonlyArray<string>>): ReadonlyArray<number> =>
-  headers.map((header, index) => {
-    let width = header.length
-    for (const row of rows) {
-      const cell = row[index] ?? ""
-      if (cell.length > width) {
-        width = cell.length
-      }
-    }
-    return width
-  })
+  Arr.map(headers, (header, index) => Math.max(header.length, ...Arr.map(rows, (row) => (row[index] ?? "").length)))
+
+// The last column is not padded, so lines carry no trailing spaces.
+const formatCell = (cell: string, index: number, cells: ReadonlyArray<string>, widths: ReadonlyArray<number>): string => {
+  if (index === cells.length - 1) {
+    return cell
+  }
+  return Str.padEnd(widths[index] ?? cell.length)(cell)
+}
 
 const formatRow = (cells: ReadonlyArray<string>, widths: ReadonlyArray<number>): string =>
-  cells
-    .map((cell, index) => {
-      if (index === cells.length - 1) {
-        return cell
-      }
-      return cell.padEnd(widths[index] ?? cell.length)
-    })
-    .join("  ")
+  Arr.join(
+    Arr.map(cells, (cell, index) => formatCell(cell, index, cells, widths)),
+    "  "
+  )
 
 const formatTable = (headers: ReadonlyArray<string>, rows: ReadonlyArray<ReadonlyArray<string>>): string => {
   const widths = columnWidths(headers, rows)
-  return [formatRow(headers, widths), ...rows.map((row) => formatRow(row, widths))].join("\n")
+  return Arr.join([formatRow(headers, widths), ...Arr.map(rows, (row) => formatRow(row, widths))], "\n")
 }
 
 const formatServices = (entries: ReadonlyArray<ServiceEntry>, now: number): string => {
   if (entries.length === 0) {
     return "No live portless services"
   }
-  const rows = entries.map((entry) => [
-    entry.name,
-    entry.url,
-    String(entry.pid),
-    formatUptime(now - entry.startedAt),
-  ])
+  const rows = Arr.map(entries, (entry) => [entry.name, entry.url, String(entry.pid), formatUptime(now - entry.startedAt)])
   return formatTable(["NAME", "URL", "PID", "UPTIME"], rows)
 }
-
-const formatEventJson = (event: RegistryEvent) => ({
-  id: event.id,
-  name: event.name,
-  instanceId: event.instanceId,
-  kind: event.kind,
-  detail: Option.getOrNull(event.detail),
-  at: event.at,
-})
 
 const formatEvents = (entries: ReadonlyArray<RegistryEvent>): string => {
   if (entries.length === 0) {
     return "No portless events"
   }
-  const rows = entries.map((entry) => [
+  const rows = Arr.map(entries, (entry) => [
     DateTime.formatIso(DateTime.makeUnsafe(entry.at)),
     entry.name,
     entry.kind,
@@ -90,30 +75,25 @@ const formatEvents = (entries: ReadonlyArray<RegistryEvent>): string => {
   return formatTable(["TIME", "SERVICE", "EVENT", "DETAIL"], rows)
 }
 
-const runLs: (json: boolean) => Effect.Effect<void, PortlessError> = Effect.fn("portless.ls")(function* (json: boolean) {
-  const entries = yield* list()
+const runLs = Effect.fn("portless.ls")(function* (json: boolean): Effect.fn.Return<void, RegistryError, Registry> {
+  const registry = yield* Registry
+  const entries = yield* registry.list
   if (json) {
-    yield* Console.log(JSON.stringify(entries, null, 2))
-    return
+    return yield* Console.log(encodeServicesJson(entries))
   }
   const now = yield* Clock.currentTimeMillis
   yield* Console.log(formatServices(entries, now))
 })
 
-const fetchEvents = (name: Option.Option<string>, limit: number): Effect.Effect<ReadonlyArray<RegistryEvent>, PortlessError> => {
-  if (Option.isSome(name)) {
-    return events(name.value, { limit })
-  }
-  return events({ limit })
-}
-
-const runEvents: (name: Option.Option<string>, limit: number, json: boolean) => Effect.Effect<void, PortlessError> = Effect.fn(
-  "portless.events"
-)(function* (name: Option.Option<string>, limit: number, json: boolean) {
-  const entries = yield* fetchEvents(name, limit)
+const runEvents = Effect.fn("portless.events")(function* (
+  name: Option.Option<string>,
+  limit: number,
+  json: boolean
+): Effect.fn.Return<void, RegistryError, Registry> {
+  const registry = yield* Registry
+  const entries = yield* registry.events({ name: Option.getOrUndefined(name), limit })
   if (json) {
-    yield* Console.log(JSON.stringify(entries.map(formatEventJson), null, 2))
-    return
+    return yield* Console.log(encodeEventsJson(entries))
   }
   yield* Console.log(formatEvents(entries))
 })
@@ -124,20 +104,15 @@ const jsonFlag = Flag.Boolean("json").pipe(Flag.withDefault(false), Flag.withDes
 export const portlessCommand = Command.make("portless").pipe(
   Command.withDescription("Inspect live local servers and lifecycle events in the portless registry"),
   Command.withSubcommands([
-    Command.make("ls", { json: jsonFlag }, ({ json }) => runLs(json)).pipe(
-      Command.withDescription("List live registered services with URL, PID, and uptime")
-    ),
+    Command.make("ls", { json: jsonFlag }, ({ json }) => runLs(json)).pipe(Command.withDescription("List live registered services with URL, PID, and uptime")),
     Command.make(
       "events",
       {
         name: Argument.String("name").pipe(Argument.optional, Argument.withDescription("Optional service name to filter by")),
-        limit: Flag.Int("limit").pipe(
-          Flag.withDefault(DEFAULT_EVENTS_LIMIT),
-          Flag.withDescription("Maximum number of events to return")
-        ),
+        limit: Flag.Int("limit").pipe(Flag.withDefault(DEFAULT_EVENTS_LIMIT), Flag.withDescription("Maximum number of events to return")),
         json: jsonFlag,
       },
       ({ name, limit, json }) => runEvents(name, limit, json)
-    ).pipe(Command.withDescription("Show recent lifecycle and tracking events")),
+    ).pipe(Command.withDescription("Show recent lifecycle and custom events")),
   ])
 )

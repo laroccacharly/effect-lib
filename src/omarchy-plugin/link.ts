@@ -1,7 +1,7 @@
 // The symlink from the plugins dir to the checkout, which is how omarchy-shell finds the plugin.
 
 import { join, resolve } from "node:path"
-import { Effect, FileSystem } from "effect"
+import { Effect, FileSystem, Option } from "effect"
 import type { Plugin } from "./config.ts"
 import { OmarchyPluginError } from "./error.ts"
 
@@ -21,7 +21,7 @@ const isLink = (fs: FileSystem.FileSystem, path: string) =>
 export const readLinkState = Effect.fnUntraced(function* readLinkState(path: string, root: string) {
   const fs = yield* FileSystem.FileSystem
   const link = yield* isLink(fs, path)
-  if (link._tag === "None") {
+  if (Option.isNone(link)) {
     return { _tag: "Missing" } satisfies LinkState
   }
   if (!link.value) {
@@ -29,7 +29,7 @@ export const readLinkState = Effect.fnUntraced(function* readLinkState(path: str
   }
   const target = resolve(path, "..", yield* fs.readLink(path).pipe(Effect.orElseSucceed(() => "")))
   const real = yield* fs.realPath(target).pipe(Effect.option)
-  if (real._tag === "None") {
+  if (Option.isNone(real)) {
     return { _tag: "Elsewhere", target, dangling: true } satisfies LinkState
   }
   const ours = yield* fs.realPath(root).pipe(Effect.map((rootReal) => rootReal === real.value), Effect.orElseSucceed(() => false))

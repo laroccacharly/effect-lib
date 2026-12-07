@@ -117,9 +117,10 @@ const loginEntry = Effect.fnUntraced(function* loginEntry(entry: SecretEntry, op
 
 // Stores each secret the environment has, keeps what the keyring already has, and prompts for the rest.
 // Without a terminal it behaves as `fromEnv`.
-export const login: (secrets: ReadonlyArray<SecretEntry>, options?: LoginOptions) => Effect.Effect<void, CredentialsError | Terminal.QuitError, Prompt.Environment | Keyring> = Effect.fn(
-  "credentials.login"
-)(function* login(secrets: ReadonlyArray<SecretEntry>, options: LoginOptions = {}) {
+export const login = Effect.fn("credentials.login")(function* login(
+  secrets: ReadonlyArray<SecretEntry>,
+  options: LoginOptions = {}
+): Effect.fn.Return<void, CredentialsError | Terminal.QuitError, Prompt.Environment | Keyring> {
   const interactive = options.fromEnv !== true && process.stdin.isTTY
   const actions = yield* Effect.forEach(secrets, (entry) => loginEntry(entry, options, interactive))
   const missing = secrets.filter((_, index) => actions[index]?._tag === "Missing").map((entry) => entry.name)
@@ -133,9 +134,9 @@ export const login: (secrets: ReadonlyArray<SecretEntry>, options?: LoginOptions
 })
 
 // Removes each secret from the keyring. Other apps that declare the same names lose them too.
-export const logout: (secrets: ReadonlyArray<SecretEntry>) => Effect.Effect<void, CredentialsError, Keyring> = Effect.fn("credentials.logout")(function* logout(
+export const logout = Effect.fn("credentials.logout")(function* logout(
   secrets: ReadonlyArray<SecretEntry>
-) {
+): Effect.fn.Return<void, CredentialsError, Keyring> {
   for (const entry of secrets) {
     if (yield* entry.remove) {
       yield* Console.log(`Removed ${entry.name}`)
@@ -154,10 +155,10 @@ export interface GenerateOptions {
 const randomKey = () => crypto.getRandomValues(new Uint8Array(32)).toBase64({ alphabet: "base64url", omitPadding: true })
 
 // Stores a new random key under `name` in the keyring. Refuses to replace a stored one unless `overwrite`.
-export const generate: (name: string, options?: GenerateOptions) => Effect.Effect<void, CredentialsError, Keyring> = Effect.fn("credentials.generate")(function* generate(
+export const generate = Effect.fn("credentials.generate")(function* generate(
   name: string,
   options: GenerateOptions = {}
-) {
+): Effect.fn.Return<void, CredentialsError, Keyring> {
   const keyring = yield* Keyring
   const stored = yield* keyring.get(name)
   if (Option.isSome(stored) && options.overwrite !== true) {
@@ -171,7 +172,9 @@ export const generate: (name: string, options?: GenerateOptions) => Effect.Effec
 })
 
 // Says whether the keyring has an entry `name`, never its value; fails with "missing" when it hasn't. The environment isn't read.
-export const exists: (name: string) => Effect.Effect<void, CredentialsError, Keyring> = Effect.fn("credentials.exists")(function* exists(name: string) {
+export const exists = Effect.fn("credentials.exists")(function* exists(
+  name: string
+): Effect.fn.Return<void, CredentialsError, Keyring> {
   const keyring = yield* Keyring
   if (Option.isNone(yield* keyring.get(name))) {
     return yield* new CredentialsError({ name, reason: "missing", message: `${name} is not in the keyring` })
@@ -197,7 +200,9 @@ const unset = (entry: SecretEntry) => {
 }
 
 // Prints where each secret comes from, with a masked preview; a keyring failure is printed, not raised.
-export const status: (secrets: ReadonlyArray<SecretEntry>) => Effect.Effect<void, never, Keyring> = Effect.fn("credentials.status")(function* status(secrets: ReadonlyArray<SecretEntry>) {
+export const status = Effect.fn("credentials.status")(function* status(
+  secrets: ReadonlyArray<SecretEntry>
+): Effect.fn.Return<void, never, Keyring> {
   const width = Math.max(...secrets.map((entry) => entry.name.length))
   for (const entry of secrets) {
     const line = yield* entry.lookup.pipe(

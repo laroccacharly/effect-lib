@@ -78,41 +78,44 @@ export interface OpenAIImageOptions {
   readonly origin?: string
 }
 
-export const make = (options: OpenAIImageOptions = {}): Effect.Effect<OpenAIImage["Service"], never, HttpClient.HttpClient | Keyring> =>
-  Effect.gen(function* () {
-    const api = yield* apiClient(options.origin ?? ORIGIN)
+export const make = Effect.fn("openaiImage.make")(function* (
+  options: OpenAIImageOptions = {}
+): Effect.fn.Return<OpenAIImage["Service"], never, HttpClient.HttpClient | Keyring> {
+  const api = yield* apiClient(options.origin ?? ORIGIN)
 
-    const send = (action: string, request: HttpClientRequest.HttpClientRequest) =>
-      api.resolve(ApiKey).pipe(
-        Effect.flatMap((key) => api.http.execute(HttpClientRequest.bearerToken(request, Redacted.value(key)))),
-        Effect.flatMap(decodeImage),
-        Effect.catchTags({
-          HttpClientError: (error) => Effect.fail(new OpenAIImageError({ message: `could not ${action} an image: ${error.message}` })),
-          SchemaError: (error) => Effect.fail(new OpenAIImageError({ message: `could not ${action} an image: ${error.message}` })),
-        })
-      )
+  const send = (action: string, request: HttpClientRequest.HttpClientRequest) =>
+    api.resolve(ApiKey).pipe(
+      Effect.flatMap((key) => api.http.execute(HttpClientRequest.bearerToken(request, Redacted.value(key)))),
+      Effect.flatMap(decodeImage),
+      Effect.catchTags({
+        HttpClientError: (error) => Effect.fail(new OpenAIImageError({ message: `could not ${action} an image: ${error.message}` })),
+        SchemaError: (error) => Effect.fail(new OpenAIImageError({ message: `could not ${action} an image: ${error.message}` })),
+      })
+    )
 
-    const generate: (prompt: string, options?: ImageOptions) => Effect.Effect<Uint8Array<ArrayBuffer>, OpenAIImageError | CredentialsError> = Effect.fn("OpenAIImage.generate")(function* generate(
-      prompt: string,
-      options: ImageOptions = {}
-    ) {
-      const body = { ...settings(options), n: 1, prompt }
-      return yield* send("generate", HttpClientRequest.post("/v1/images/generations").pipe(HttpClientRequest.bodyJsonUnsafe(body)))
-    })
-
-    const edit: (prompt: string, images: Array.NonEmptyReadonlyArray<Blob>, options?: ImageOptions) => Effect.Effect<Uint8Array<ArrayBuffer>, OpenAIImageError | CredentialsError> = Effect.fn(
-      "OpenAIImage.edit"
-    )(function* edit(prompt: string, images: Array.NonEmptyReadonlyArray<Blob>, options: ImageOptions = {}) {
-      const form = new FormData()
-      for (const [field, value] of Object.entries({ ...settings(options), n: "1", prompt })) {
-        form.append(field, value)
-      }
-      images.forEach((image, index) => form.append("image[]", image, `image-${index}`))
-      return yield* send("edit", HttpClientRequest.post("/v1/images/edits").pipe(HttpClientRequest.bodyFormData(form)))
-    })
-
-    return OpenAIImage.of({ generate, edit })
+  const generate = Effect.fn("OpenAIImage.generate")(function* generate(
+    prompt: string,
+    imageOptions: ImageOptions = {}
+  ): Effect.fn.Return<Uint8Array<ArrayBuffer>, OpenAIImageError | CredentialsError> {
+    const body = { ...settings(imageOptions), n: 1, prompt }
+    return yield* send("generate", HttpClientRequest.post("/v1/images/generations").pipe(HttpClientRequest.bodyJsonUnsafe(body)))
   })
+
+  const edit = Effect.fn("OpenAIImage.edit")(function* edit(
+    prompt: string,
+    images: Array.NonEmptyReadonlyArray<Blob>,
+    imageOptions: ImageOptions = {}
+  ): Effect.fn.Return<Uint8Array<ArrayBuffer>, OpenAIImageError | CredentialsError> {
+    const form = new FormData()
+    for (const [field, value] of Object.entries({ ...settings(imageOptions), n: "1", prompt })) {
+      form.append(field, value)
+    }
+    images.forEach((image, index) => form.append("image[]", image, `image-${index}`))
+    return yield* send("edit", HttpClientRequest.post("/v1/images/edits").pipe(HttpClientRequest.bodyFormData(form)))
+  })
+
+  return OpenAIImage.of({ generate, edit })
+})
 
 // Needs an HttpClient (FetchHttpClient.layer) and the Keyring the API key is read from.
 export const layer = (options: OpenAIImageOptions = {}): Layer.Layer<OpenAIImage, never, HttpClient.HttpClient | Keyring> => Layer.effect(OpenAIImage, make(options))

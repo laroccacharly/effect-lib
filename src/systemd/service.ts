@@ -16,9 +16,10 @@ type Services = FileSystem.FileSystem | ChildProcessSpawner.ChildProcessSpawner
 const STDOUT = { true: "inherit", false: "ignore" } as const
 
 // Fails on a non-zero exit unless `inherit`, which streams stdout to the terminal and returns the exit code.
-const systemctl: (args: readonly string[], inherit?: boolean) => Effect.Effect<number, SystemdServiceError, ChildProcessSpawner.ChildProcessSpawner> = Effect.fn(
-  "systemctl"
-)(function* systemctl(args: readonly string[], inherit = false) {
+const systemctl = Effect.fn("systemctl")(function* systemctl(
+  args: readonly string[],
+  inherit: boolean = false
+): Effect.fn.Return<number, SystemdServiceError, ChildProcessSpawner.ChildProcessSpawner> {
   const { stderr, code } = yield* runToEnd(ChildProcess.make("systemctl", ["--user", ...args], { stdout: STDOUT[`${inherit}`], stderr: "pipe" })).pipe(
     Effect.mapError((cause) => new SystemdServiceError({ message: `could not run systemctl: ${cause.message}` }))
   )
@@ -28,9 +29,9 @@ const systemctl: (args: readonly string[], inherit?: boolean) => Effect.Effect<n
   return code
 })
 
-export const isInstalled: <E, R>(config: ServiceConfig<E, R>) => Effect.Effect<boolean, SystemdServiceError, FileSystem.FileSystem> = Effect.fn("isInstalled")(function* isInstalled<E, R>(
+export const isInstalled = Effect.fn("isInstalled")(function* isInstalled<E, R>(
   config: ServiceConfig<E, R>
-) {
+): Effect.fn.Return<boolean, SystemdServiceError, FileSystem.FileSystem> {
   const fs = yield* FileSystem.FileSystem
   return yield* fs.exists(unitPath(config)).pipe(Effect.mapError((cause) => new SystemdServiceError({ message: cause.message })))
 })
@@ -41,9 +42,9 @@ const isVersioned = (path: string) => path.split(sep).some((segment) => /\d+\.\d
 
 // The first `bun` on `searchPath` that is not inside a versioned install, like a mise shim, a `latest`
 // symlink or /usr/bin/bun, so the unit keeps working after bun is upgraded.
-export const stableBun: (searchPath?: string) => Effect.Effect<string, SystemdServiceError, FileSystem.FileSystem> = Effect.fn("stableBun")(function* stableBun(
+export const stableBun = Effect.fn("stableBun")(function* stableBun(
   searchPath = process.env["PATH"] ?? ""
-) {
+): Effect.fn.Return<string, SystemdServiceError, FileSystem.FileSystem> {
   const fs = yield* FileSystem.FileSystem
   for (const directory of searchPath.split(delimiter)) {
     const candidate = join(directory, "bun")
@@ -80,9 +81,9 @@ const validateConfig = <E, R>(config: ServiceConfig<E, R>): Effect.Effect<void, 
   return Effect.void
 }
 
-const writeUnit: <E, R>(config: ServiceConfig<E, R>) => Effect.Effect<void, SystemdServiceError, Services> = Effect.fn("writeUnit")(function* writeUnit<E, R>(
+const writeUnit = Effect.fn("writeUnit")(function* writeUnit<E, R>(
   config: ServiceConfig<E, R>
-) {
+): Effect.fn.Return<void, SystemdServiceError, Services> {
   const fs = yield* FileSystem.FileSystem
   const path = unitPath(config)
   const bun = yield* stableBun()
@@ -102,9 +103,9 @@ const startCommand = <E, R>(config: ServiceConfig<E, R>) => {
 
 // Publishes it on the tailnet when configured, before the unit, so a taken port leaves nothing half installed.
 // Then writes the unit and starts it, enabling it first unless startAtLogin is false; fails when it is already installed.
-export const install: <E, R>(config: ServiceConfig<E, R>) => Effect.Effect<void, SystemdServiceError | TailscaleError, Services> = Effect.fn("install")(function* install<E, R>(
+export const install = Effect.fn("install")(function* install<E, R>(
   config: ServiceConfig<E, R>
-) {
+): Effect.fn.Return<void, SystemdServiceError | TailscaleError, Services> {
   yield* validateConfig(config)
   if (yield* isInstalled(config)) {
     return yield* new SystemdServiceError({ message: `${unitPath(config)} already exists; reinstall instead` })
@@ -117,9 +118,9 @@ export const install: <E, R>(config: ServiceConfig<E, R>) => Effect.Effect<void,
 
 // Publishes it on the tailnet again when configured, which restores a removed mapping, rewrites the unit, then
 // restarts it, enabling it first unless startAtLogin is false, whether or not it was installed.
-export const reinstall: <E, R>(config: ServiceConfig<E, R>) => Effect.Effect<void, SystemdServiceError | TailscaleError, Services> = Effect.fn("reinstall")(function* reinstall<E, R>(
+export const reinstall = Effect.fn("reinstall")(function* reinstall<E, R>(
   config: ServiceConfig<E, R>
-) {
+): Effect.fn.Return<void, SystemdServiceError | TailscaleError, Services> {
   yield* validateConfig(config)
   yield* publishOnTailnet(config)
   yield* writeUnit(config)
@@ -131,14 +132,16 @@ export const reinstall: <E, R>(config: ServiceConfig<E, R>) => Effect.Effect<voi
 })
 
 // `is-active` exits non-zero for every state but active.
-export const isActive: <E, R>(config: ServiceConfig<E, R>) => Effect.Effect<boolean, SystemdServiceError, ChildProcessSpawner.ChildProcessSpawner> = Effect.fn("isActive")(function* isActive<E, R>(
+export const isActive = Effect.fn("isActive")(function* isActive<E, R>(
   config: ServiceConfig<E, R>
-) {
+): Effect.fn.Return<boolean, SystemdServiceError, ChildProcessSpawner.ChildProcessSpawner> {
   return (yield* systemctl(["is-active", "--quiet", unitName(config)], true)) === 0
 })
 
 // Stops, disables and removes the unit; false when it was not installed.
-export const uninstall: <E, R>(config: ServiceConfig<E, R>) => Effect.Effect<boolean, SystemdServiceError, Services> = Effect.fn("uninstall")(function* uninstall<E, R>(config: ServiceConfig<E, R>) {
+export const uninstall = Effect.fn("uninstall")(function* uninstall<E, R>(
+  config: ServiceConfig<E, R>
+): Effect.fn.Return<boolean, SystemdServiceError, Services> {
   if (!(yield* isInstalled(config))) {
     yield* Effect.logInfo(`${unitName(config)} is not installed`)
     return false
@@ -154,10 +157,10 @@ export const uninstall: <E, R>(config: ServiceConfig<E, R>) => Effect.Effect<boo
 
 // Prints `systemctl status` with the latest log lines; false when it is not installed.
 // A non-zero exit only means the service is not running.
-export const status: <E, R>(config: ServiceConfig<E, R>, lines?: number) => Effect.Effect<boolean, SystemdServiceError, Services> = Effect.fn("status")(function* status<E, R>(
+export const status = Effect.fn("status")(function* status<E, R>(
   config: ServiceConfig<E, R>,
   lines = 20
-) {
+): Effect.fn.Return<boolean, SystemdServiceError, Services> {
   if (!(yield* isInstalled(config))) {
     yield* Effect.logInfo(`${unitName(config)} is not installed`)
     return false

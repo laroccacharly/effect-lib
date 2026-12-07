@@ -116,13 +116,12 @@ export const secret = <const Name extends string, A = string, const Optional ext
       Effect.mapError((error) => error.message)
     )
 
-  const save = (text: string) =>
-    Effect.gen(function* () {
-      const trimmed = text.trim()
-      yield* decode(trimmed).pipe(Effect.mapError(invalid("input")))
-      const keyring = yield* Keyring
-      yield* keyring.set(name, trimmed)
-    })
+  const save = Effect.fn("credentials.save")(function* (text: string): Effect.fn.Return<void, CredentialsError, Keyring> {
+    const trimmed = text.trim()
+    yield* decode(trimmed).pipe(Effect.mapError(invalid("input")))
+    const keyring = yield* Keyring
+    yield* keyring.set(name, trimmed)
+  })
 
   const remove = Effect.gen(function* () {
     const keyring = yield* Keyring

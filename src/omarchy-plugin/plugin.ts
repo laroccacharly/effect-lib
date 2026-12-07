@@ -85,26 +85,29 @@ const ensureEnabled = Effect.fnUntraced(function* ensureEnabled(plugin: Plugin, 
 })
 
 // Validates the manifest with `omarchy plugin validate`.
-export const validate: (config: PluginConfig) => Effect.Effect<void, OmarchyPluginError, Services> = Effect.fn("validate")(function* validate(config: PluginConfig) {
+export const validate = Effect.fn("validate")(function* validate(
+  config: PluginConfig
+): Effect.fn.Return<void, OmarchyPluginError, Services> {
   yield* Shell.validate(config.root)
   yield* Effect.logInfo(`${config.root} is valid`)
 })
 
 // Links the checkout and enables it, in `section` of the bar when given. Safe to run repeatedly.
-export const install: (config: PluginConfig, section?: Option.Option<Section>) => Effect.Effect<InstallResult, OmarchyPluginError, Services> = Effect.fn("install")(
-  function* install(config: PluginConfig, section: Option.Option<Section> = Option.none()) {
-    yield* Shell.requireShell
-    yield* Shell.validate(config.root)
-    const plugin = yield* loadPlugin(config)
-    const removedStale = yield* removeStaleLinks(plugin)
-    const linked = yield* linkCheckout(plugin)
-    if (linked || removedStale.length > 0 || !(yield* Shell.isDiscovered(plugin.id))) {
-      yield* waitForDiscovery(plugin)
-    }
-    const enabled = yield* ensureEnabled(plugin, section)
-    return { plugin, removedStale, linked, enabled }
+export const install = Effect.fn("install")(function* install(
+  config: PluginConfig,
+  section: Option.Option<Section> = Option.none()
+): Effect.fn.Return<InstallResult, OmarchyPluginError, Services> {
+  yield* Shell.requireShell
+  yield* Shell.validate(config.root)
+  const plugin = yield* loadPlugin(config)
+  const removedStale = yield* removeStaleLinks(plugin)
+  const linked = yield* linkCheckout(plugin)
+  if (linked || removedStale.length > 0 || !(yield* Shell.isDiscovered(plugin.id))) {
+    yield* waitForDiscovery(plugin)
   }
-)
+  const enabled = yield* ensureEnabled(plugin, section)
+  return { plugin, removedStale, linked, enabled }
+})
 
 const uninstalledMessage = (plugin: Plugin, changed: boolean) => {
   if (!changed) {
@@ -114,7 +117,9 @@ const uninstalledMessage = (plugin: Plugin, changed: boolean) => {
 }
 
 // Disables the plugin and removes the link, checking first that the link is this checkout's.
-export const uninstall: (config: PluginConfig) => Effect.Effect<UninstallResult, OmarchyPluginError, Services> = Effect.fn("uninstall")(function* uninstall(config: PluginConfig) {
+export const uninstall = Effect.fn("uninstall")(function* uninstall(
+  config: PluginConfig
+): Effect.fn.Return<UninstallResult, OmarchyPluginError, Services> {
   yield* Shell.requireShell
   const plugin = yield* loadPlugin(config)
   const unlinked = yield* isRemovable(plugin)
@@ -134,7 +139,9 @@ export const uninstall: (config: PluginConfig) => Effect.Effect<UninstallResult,
 
 // Like install, then restarts the shell: its watcher does not follow symlinks and IPC handlers are frozen at
 // first registration, so a restart is the only reliable way to load code changes.
-export const reinstall: (config: PluginConfig) => Effect.Effect<InstallResult, OmarchyPluginError, Services> = Effect.fn("reinstall")(function* reinstall(config: PluginConfig) {
+export const reinstall = Effect.fn("reinstall")(function* reinstall(
+  config: PluginConfig
+): Effect.fn.Return<InstallResult, OmarchyPluginError, Services> {
   yield* Shell.requireShell
   yield* Shell.validate(config.root)
   const plugin = yield* loadPlugin(config)
@@ -160,7 +167,9 @@ const readShell = Effect.fnUntraced(function* readShell(plugin: Plugin) {
 })
 
 // Logs and returns the link, stale links and, when the shell is running, what it knows about the plugin.
-export const status: (config: PluginConfig) => Effect.Effect<PluginStatus, OmarchyPluginError, Services> = Effect.fn("status")(function* status(config: PluginConfig) {
+export const status = Effect.fn("status")(function* status(
+  config: PluginConfig
+): Effect.fn.Return<PluginStatus, OmarchyPluginError, Services> {
   const plugin = yield* loadPlugin(config)
   const link = yield* readLinkState(plugin.link, plugin.root)
   const stale = yield* staleIds(plugin)

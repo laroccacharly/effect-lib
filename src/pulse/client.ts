@@ -28,24 +28,25 @@ export class PulseClient extends Context.Service<
   }
 >()("effect-lib/pulse/PulseClient") {}
 
-export const make = (options: PulseClientOptions = {}): Effect.Effect<PulseClient["Service"], never, HttpClient.HttpClient | Keyring> =>
-  Effect.gen(function* () {
-    const api = yield* apiClient(options.origin ?? ORIGIN)
-    const http = HttpClient.filterStatusOk(api.http)
+export const make = Effect.fn("pulse.make")(function* (
+  options: PulseClientOptions = {}
+): Effect.fn.Return<PulseClient["Service"], never, HttpClient.HttpClient | Keyring> {
+  const api = yield* apiClient(options.origin ?? ORIGIN)
+  const http = HttpClient.filterStatusOk(api.http)
 
-    const ping: (host?: string) => Effect.Effect<void, PulseError | CredentialsError> = Effect.fn("PulseClient.ping")(function* ping(host = hostname()) {
-      const apiKey = yield* api.resolve(ApiKey)
-      return yield* HttpClientRequest.post("/api/ping").pipe(
-        HttpClientRequest.bearerToken(Redacted.value(apiKey)),
-        HttpClientRequest.bodyJsonUnsafe({ host }),
-        http.execute,
-        Effect.asVoid,
-        Effect.mapError((error) => new PulseError({ message: `could not ping pulse for ${host}: ${error.message}` }))
-      )
-    })
-
-    return PulseClient.of({ ping })
+  const ping = Effect.fn("PulseClient.ping")(function* ping(host = hostname()): Effect.fn.Return<void, PulseError | CredentialsError> {
+    const apiKey = yield* api.resolve(ApiKey)
+    return yield* HttpClientRequest.post("/api/ping").pipe(
+      HttpClientRequest.bearerToken(Redacted.value(apiKey)),
+      HttpClientRequest.bodyJsonUnsafe({ host }),
+      http.execute,
+      Effect.asVoid,
+      Effect.mapError((error) => new PulseError({ message: `could not ping pulse for ${host}: ${error.message}` }))
+    )
   })
+
+  return PulseClient.of({ ping })
+})
 
 // Needs an HttpClient (FetchHttpClient.layer) and the Keyring the API key is read from.
 export const layer = (options: PulseClientOptions = {}): Layer.Layer<PulseClient, never, HttpClient.HttpClient | Keyring> =>

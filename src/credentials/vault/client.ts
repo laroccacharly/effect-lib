@@ -18,18 +18,20 @@ const decodeAnswer = (name: string, socket: string, response: Response) =>
   )
 
 // The vault's answer about `name`; none when there is no vault to ask.
-const askVault = (name: string, options: VaultOptions) =>
-  Effect.gen(function* () {
-    const socket = yield* vaultSocket(options)
-    if (Option.isNone(socket)) {
-      return Option.none<VaultAnswer>()
-    }
-    const response = yield* request(socket.value, name)
-    if (Option.isNone(response)) {
-      return Option.none<VaultAnswer>()
-    }
-    return Option.some(yield* decodeAnswer(name, socket.value, response.value))
-  })
+const askVault = Effect.fn("vault.ask")(function* (
+  name: string,
+  options: VaultOptions
+): Effect.fn.Return<Option.Option<VaultAnswer>, CredentialsError> {
+  const socket = yield* vaultSocket(options)
+  if (Option.isNone(socket)) {
+    return Option.none<VaultAnswer>()
+  }
+  const response = yield* request(socket.value, name)
+  if (Option.isNone(response)) {
+    return Option.none<VaultAnswer>()
+  }
+  return Option.some(yield* decodeAnswer(name, socket.value, response.value))
+})
 
 const couldNotRead = (name: string, message: string) => new CredentialsError({ name, reason: "keyring", message: `the vault could not read ${name}: ${message}` })
 

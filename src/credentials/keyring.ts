@@ -35,6 +35,10 @@ export const inProcess = (service: string): Backend => ({
   remove: async (name) => await Bun.secrets.delete({ service, name }),
 })
 
+class KeyringBackendError extends Schema.TaggedError<KeyringBackendError, { readonly brand: unique symbol }>()("KeyringBackendError", {
+  message: Schema.String,
+}) {}
+
 const freshScript = `
 const { op, service, name, value } = await Bun.stdin.json()
 const result = op === "get" ? await Bun.secrets.get({ service, name }) : op === "set" ? await Bun.secrets.set({ service, name, value }) : await Bun.secrets.delete({ service, name })
@@ -51,7 +55,7 @@ const fresh = async <A, I>(schema: Schema.Codec<A, I>, request: { readonly op: s
   })
   const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited])
   if (code !== 0) {
-    throw new Error(stderr.trim() || `keyring subprocess exited with ${code}`)
+    throw new KeyringBackendError({ message: stderr.trim() || `keyring subprocess exited with ${code}` })
   }
   return Schema.decodeSync(Schema.fromJsonString(schema))(stdout)
 }
@@ -89,7 +93,7 @@ const firstSucceeding = async <A>(backends: ReadonlyArray<Backend>, run: (backen
       failures.push(describe(cause))
     }
   }
-  throw new Error(failures.join("; then "))
+  throw new KeyringBackendError({ message: failures.join("; then ") })
 }
 
 // Tries each backend in order, then retries the whole sequence on the schedule.

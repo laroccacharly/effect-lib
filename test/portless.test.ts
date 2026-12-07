@@ -2,8 +2,8 @@ import { Database } from "bun:sqlite"
 import { afterAll, expect, test } from "bun:test"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
-import { Effect, Option } from "effect"
+import { dirname, join } from "node:path"
+import { Effect, Layer, Option } from "effect"
 import { HttpRouter, HttpServer, HttpServerResponse } from "effect/http"
 import * as Portless from "../src/portless/index.ts"
 
@@ -11,22 +11,26 @@ const CLI = join(import.meta.dir, "..", "src", "cli.ts")
 const temp = mkdtempSync(join(tmpdir(), "portless-test-"))
 afterAll(() => rmSync(temp, { recursive: true, force: true }))
 
-const isolatedOptions = (suite: string): Portless.RegistryOptions => ({
-  stateDir: join(temp, suite, "state"),
+const isolatedOptions = (suite: string): Required<Portless.RegistryOptions> => ({
+  stateHome: join(temp, suite, "state"),
   runtimeDir: join(temp, suite, "runtime"),
 })
 
-const layerFor = (name?: string, options?: Portless.RegistryOptions) => {
-  if (name === undefined) {
-    return Portless.serve()
-  }
-  return Portless.serve(name, options)
-}
+const withRegistry =
+  (options: Portless.RegistryOptions) =>
+  <A, E>(effect: Effect.Effect<A, E, Portless.Registry>): Promise<A> =>
+    Effect.runPromise(effect.pipe(Effect.provide(Portless.registryLayer(options))))
 
-const startServer = (body: string, name?: string, options?: Portless.RegistryOptions) => {
+const registry = Effect.service(Portless.Registry)
+
+const useRegistry = <A, E>(options: Portless.RegistryOptions, use: (portless: Portless.Registry["Service"]) => Effect.Effect<A, E>) =>
+  withRegistry(options)(Effect.flatMap(registry, use))
+
+const named = (name: string, options: Portless.RegistryOptions) => Portless.serve(name).pipe(Layer.provide(Portless.registryLayer(options)))
+
+const startServer = <E>(body: string, serverLayer: Layer.Layer<Portless.LocalServer | HttpServer.HttpServer, E>) => {
   const ready = Promise.withResolvers<string>()
   const stop = Promise.withResolvers<void>()
-  const serverLayer = layerFor(name, options)
   const running = Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
@@ -43,6 +47,29 @@ const startServer = (body: string, name?: string, options?: Portless.RegistryOpt
   return { ready: ready.promise, stop: () => stop.resolve(), running }
 }
 
+// Holds a registration open until `stop` is called.
+const holdRegistration = (name: string, url: string, options: Portless.RegistryOptions) => {
+  const ready = Promise.withResolvers<void>()
+  const stop = Promise.withResolvers<void>()
+  const running = withRegistry(options)(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const portless = yield* registry
+        yield* portless.register(name, url)
+        ready.resolve()
+        yield* Effect.promise(() => stop.promise)
+      })
+    )
+  )
+  running.catch(ready.reject)
+  return { ready: ready.promise, stop: () => stop.resolve(), running }
+}
+
+const lookup = (name: string, options: Portless.RegistryOptions) => useRegistry(options, (portless) => portless.lookup(name))
+const list = (options: Portless.RegistryOptions) => useRegistry(options, (portless) => portless.list)
+const eventKinds = async (options: Portless.RegistryOptions, filter: Portless.EventsFilter) =>
+  (await useRegistry(options, (portless) => portless.events(filter))).map((event) => event.kind)
+
 const spawnExitedPid = async (): Promise<number> => {
   const child = Bun.spawn(["true"], { stdin: "ignore", stdout: "ignore", stderr: "ignore" })
   const pid = child.pid
@@ -50,29 +77,21 @@ const spawnExitedPid = async (): Promise<number> => {
   return pid
 }
 
-const runElib = async (args: ReadonlyArray<string>, stateHome: string, runtimeDir: string) => {
+const runElib = async (args: ReadonlyArray<string>, options: Required<Portless.RegistryOptions>) => {
   const child = Bun.spawn(["bun", CLI, ...args], {
     stdin: "ignore",
     stdout: "pipe",
     stderr: "pipe",
-    env: {
-      ...process.env,
-      XDG_STATE_HOME: stateHome,
-      XDG_RUNTIME_DIR: runtimeDir,
-    },
+    env: { ...process.env, XDG_STATE_HOME: options.stateHome, XDG_RUNTIME_DIR: options.runtimeDir },
   })
-  const [stdout, stderr, code] = await Promise.all([
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-    child.exited,
-  ])
+  const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited])
   return { code, stdout, stderr }
 }
 
 test.skipIf(process.env["LIVE"] !== "1")("live: starts and connects to two independent servers in under 20 ms", async () => {
   const started = performance.now()
-  const first = startServer("first")
-  const second = startServer("second")
+  const first = startServer("first", Portless.serve())
+  const second = startServer("second", Portless.serve())
   try {
     const [firstUrl, secondUrl] = await Promise.all([first.ready, second.ready])
     const responses = await Promise.all([fetch(firstUrl), fetch(secondUrl)])
@@ -90,18 +109,17 @@ test.skipIf(process.env["LIVE"] !== "1")("live: starts and connects to two indep
 })
 
 test("serve() anonymous binds distinct loopback ports and serves requests", async () => {
-  const first = startServer("first")
-  const second = startServer("second")
-  let firstUrl = ""
+  const first = startServer("first", Portless.serve())
+  const second = startServer("second", Portless.serve())
   let secondUrl = ""
   try {
-    ;[firstUrl, secondUrl] = await Promise.all([first.ready, second.ready])
+    const [firstUrl, ready] = await Promise.all([first.ready, second.ready])
+    secondUrl = ready
     const firstAddress = new URL(firstUrl)
     const secondAddress = new URL(secondUrl)
     expect(firstAddress.hostname).toBe("127.0.0.1")
     expect(secondAddress.hostname).toBe("127.0.0.1")
     expect(Number(firstAddress.port)).toBeGreaterThan(0)
-    expect(Number(secondAddress.port)).toBeGreaterThan(0)
     expect(firstAddress.port).not.toBe(secondAddress.port)
     const responses = await Promise.all([fetch(firstUrl), fetch(secondUrl)])
     expect(await Promise.all(responses.map((response) => response.text()))).toEqual(["first", "second"])
@@ -118,31 +136,22 @@ test("serve() anonymous binds distinct loopback ports and serves requests", asyn
   expect(await fetch(secondUrl).then(() => false, () => true)).toBe(true)
 })
 
-test("serve(name) registers in SQLite, projects 0600 .url file, logs lifecycle events, and cleans up on scope close", async () => {
+test("serve(name) registers in SQLite, mirrors a 0600 .url file, logs lifecycle events, and cleans up on scope close", async () => {
   const options = isolatedOptions("serve-named")
-  const dbPath = Portless.registryPath(options.stateDir)
+  const dbPath = Portless.registryPath(options.stateHome)
   const filePath = Portless.urlPath("widget", options.runtimeDir)
-  const server = startServer("hello", "widget", options)
-  let url = ""
+  const server = startServer("hello", named("widget", options))
   try {
-    url = await server.ready
-    expect(existsSync(dbPath)).toBe(true)
+    const url = await server.ready
     expect(statSync(dbPath).mode & 0o777).toBe(0o600)
-    expect(statSync(options.stateDir ?? "").mode & 0o777).toBe(0o700)
-    expect(existsSync(filePath)).toBe(true)
+    expect(statSync(dirname(dbPath)).mode & 0o777).toBe(0o700)
     expect(statSync(filePath).mode & 0o777).toBe(0o600)
     expect(readFileSync(filePath, "utf8")).toBe(`${url}\n`)
 
-    expect(await Effect.runPromise(Portless.readUrl("widget", options))).toEqual(Option.some(url))
-    const services = await Effect.runPromise(Portless.list(options))
-    expect(services).toHaveLength(1)
-    expect(services[0]?.name).toBe("widget")
-    expect(services[0]?.url).toBe(url)
-    expect(services[0]?.pid).toBe(process.pid)
-
-    const startedEvents = await Effect.runPromise(Portless.events("widget", options))
-    expect(startedEvents.map((event) => event.kind)).toEqual(["started"])
-    expect(startedEvents[0]?.detail).toEqual(Option.some(url))
+    expect(await lookup("widget", options)).toEqual(Option.some(url))
+    const services = await list(options)
+    expect(services.map((service) => [service.name, service.url, service.pid])).toEqual([["widget", url, process.pid]])
+    expect(await eventKinds(options, { name: "widget" })).toEqual(["started"])
     expect(await (await fetch(url)).text()).toBe("hello")
   } finally {
     server.stop()
@@ -150,206 +159,125 @@ test("serve(name) registers in SQLite, projects 0600 .url file, logs lifecycle e
   }
 
   expect(existsSync(filePath)).toBe(false)
-  expect(await Effect.runPromise(Portless.readUrl("widget", options))).toEqual(Option.none())
-  expect(await Effect.runPromise(Portless.list(options))).toEqual([])
-  const lifecycle = await Effect.runPromise(Portless.events("widget", options))
+  expect(await lookup("widget", options)).toEqual(Option.none())
+  expect(await list(options)).toEqual([])
+  const lifecycle = await useRegistry(options, (portless) => portless.events({ name: "widget" }))
   expect(lifecycle.map((event) => event.kind)).toEqual(["stopped", "started"])
   expect(lifecycle[0]?.instanceId).toBe(lifecycle[1]?.instanceId)
 })
 
-test("register() supports fixed-port services and preserves a newer replacement when an older scope exits", async () => {
+test("register() drops a trailing slash and keeps a newer replacement when an older scope exits", async () => {
   const options = isolatedOptions("register-replace")
   const filePath = Portless.urlPath("stt", options.runtimeDir)
-  const firstReady = Promise.withResolvers<void>()
-  const firstStop = Promise.withResolvers<void>()
-  const secondReady = Promise.withResolvers<void>()
-  const secondStop = Promise.withResolvers<void>()
-
-  const first = Effect.runPromise(
-    Effect.scoped(
-      Effect.gen(function* () {
-        yield* Portless.register("stt", "http://127.0.0.1:4318", options)
-        firstReady.resolve()
-        yield* Effect.promise(() => firstStop.promise)
-      })
-    )
-  )
-
-  const second = Effect.runPromise(
-    Effect.scoped(
-      Effect.gen(function* () {
-        yield* Effect.promise(() => firstReady.promise)
-        yield* Portless.register("stt", "http://127.0.0.1:4319", options)
-        secondReady.resolve()
-        yield* Effect.promise(() => secondStop.promise)
-      })
-    )
-  )
-
+  const first = holdRegistration("stt", "http://127.0.0.1:4318/", options)
+  await first.ready
+  const second = holdRegistration("stt", "http://127.0.0.1:4319", options)
   try {
-    await secondReady.promise
-    expect(await Effect.runPromise(Portless.readUrl("stt", options))).toEqual(Option.some("http://127.0.0.1:4319"))
-    expect(readFileSync(filePath, "utf8")).toBe("http://127.0.0.1:4319\n")
+    await second.ready
+    expect(await lookup("stt", options)).toEqual(Option.some("http://127.0.0.1:4319"))
 
-    firstStop.resolve()
-    await first
-
-    expect(existsSync(filePath)).toBe(true)
+    first.stop()
+    await first.running
     expect(readFileSync(filePath, "utf8")).toBe("http://127.0.0.1:4319\n")
-    expect(await Effect.runPromise(Portless.readUrl("stt", options))).toEqual(Option.some("http://127.0.0.1:4319"))
-    const live = await Effect.runPromise(Portless.list(options))
-    expect(live).toHaveLength(1)
-    expect(live[0]?.url).toBe("http://127.0.0.1:4319")
+    expect(await lookup("stt", options)).toEqual(Option.some("http://127.0.0.1:4319"))
   } finally {
-    firstStop.resolve()
-    secondStop.resolve()
-    await Promise.all([first, second])
+    first.stop()
+    second.stop()
+    await Promise.all([first.running, second.running])
   }
 
   expect(existsSync(filePath)).toBe(false)
-  expect(await Effect.runPromise(Portless.readUrl("stt", options))).toEqual(Option.none())
-  const history = await Effect.runPromise(Portless.events("stt", options))
+  expect(await lookup("stt", options)).toEqual(Option.none())
+  const history = await useRegistry(options, (portless) => portless.events({ name: "stt" }))
   expect(history.map((event) => event.kind)).toEqual(["stopped", "stopped", "started", "started"])
+  expect(history.at(-1)?.detail).toEqual(Option.some("http://127.0.0.1:4318"))
 })
 
-test("readUrl and list prune dead PIDs, log stale events, and remove stale .url projections", async () => {
+test("lookup and list prune dead PIDs, log stale events, and remove their .url files", async () => {
   const options = isolatedOptions("dead-pid")
   const deadPid = await spawnExitedPid()
-  const dbPath = Portless.registryPath(options.stateDir)
-  const staleUrlFile = Portless.urlPath("ghost", options.runtimeDir)
+  // Creates the registry's tables.
+  await useRegistry(options, (portless) => Effect.scoped(portless.register("seed", "http://127.0.0.1:9000")))
 
-  // Seed registry schema via a live service, then inject two dead-PID rows directly.
-  await Effect.runPromise(Effect.scoped(Portless.register("seed", "http://127.0.0.1:9000", options)))
-  mkdirSync(options.runtimeDir ?? "", { recursive: true })
-  writeFileSync(staleUrlFile, "http://127.0.0.1:4999\n")
-  const listStaleFile = Portless.urlPath("phantom", options.runtimeDir)
-  writeFileSync(listStaleFile, "http://127.0.0.1:4998\n")
-
-  const db = new Database(dbPath)
+  const db = new Database(Portless.registryPath(options.stateHome))
   try {
-    db.run(
-      "INSERT INTO services (name, instance_id, url, pid, started_at) VALUES (?, ?, ?, ?, ?)",
-      ["ghost", "dead-inst-1", "http://127.0.0.1:4999", deadPid, Date.now() - 10_000]
-    )
-    db.run(
-      "INSERT INTO services (name, instance_id, url, pid, started_at) VALUES (?, ?, ?, ?, ?)",
-      ["phantom", "dead-inst-2", "http://127.0.0.1:4998", deadPid, Date.now() - 10_000]
-    )
+    for (const [name, port] of [["ghost", 4999], ["phantom", 4998]] as const) {
+      db.run("INSERT INTO services (name, instance_id, url, pid, started_at) VALUES (?, ?, ?, ?, ?)", [name, `${name}-1`, `http://127.0.0.1:${port}`, deadPid, Date.now()])
+      writeFileSync(Portless.urlPath(name, options.runtimeDir), `http://127.0.0.1:${port}\n`)
+    }
   } finally {
     db.close()
   }
 
-  expect(await Effect.runPromise(Portless.readUrl("ghost", options))).toEqual(Option.none())
-  expect(existsSync(staleUrlFile)).toBe(false)
-  const ghostEvents = await Effect.runPromise(Portless.events("ghost", options))
-  expect(ghostEvents.map((event) => event.kind)).toEqual(["stale"])
+  expect(await lookup("ghost", options)).toEqual(Option.none())
+  expect(existsSync(Portless.urlPath("ghost", options.runtimeDir))).toBe(false)
+  expect(await eventKinds(options, { name: "ghost" })).toEqual(["stale"])
 
-  await Effect.runPromise(
-    Effect.scoped(
-      Effect.gen(function* () {
-        yield* Portless.register("alive", "http://127.0.0.1:5001", options)
-        const entries = yield* Portless.list(options)
-        expect(entries.map((entry) => entry.name)).toEqual(["alive"])
-      })
-    )
-  )
-  expect(existsSync(listStaleFile)).toBe(false)
-  const phantomEvents = await Effect.runPromise(Portless.events("phantom", options))
-  expect(phantomEvents.map((event) => event.kind)).toEqual(["stale"])
+  expect(await list(options)).toEqual([])
+  expect(existsSync(Portless.urlPath("phantom", options.runtimeDir))).toBe(false)
+  expect(await eventKinds(options, { name: "phantom" })).toEqual(["stale"])
 })
 
-test("readUrl returns none when registry does not exist and fails with PortlessError when unreadable", async () => {
-  const missingOptions = isolatedOptions("missing-db")
-  expect(await Effect.runPromise(Portless.readUrl("missing", missingOptions))).toEqual(Option.none())
-  expect(await Effect.runPromise(Portless.list(missingOptions))).toEqual([])
-  expect(await Effect.runPromise(Portless.events(missingOptions))).toEqual([])
+test("a missing registry is empty and an unreadable one fails with RegistryError", async () => {
+  const missing = isolatedOptions("missing-db")
+  expect(await lookup("missing", missing)).toEqual(Option.none())
+  expect(await list(missing)).toEqual([])
+  expect(await eventKinds(missing, {})).toEqual([])
+  expect(existsSync(Portless.registryPath(missing.stateHome))).toBe(false)
 
-  const brokenOptions = isolatedOptions("broken-db")
-  const dbPath = Portless.registryPath(brokenOptions.stateDir)
+  const broken = isolatedOptions("broken-db")
+  const dbPath = Portless.registryPath(broken.stateHome)
   mkdirSync(dbPath, { recursive: true })
-  const error = await Effect.runPromise(Effect.flip(Portless.readUrl("anything", brokenOptions)))
-  expect(error).toBeInstanceOf(Portless.PortlessError)
+  const error = await useRegistry(broken, (portless) => Effect.flip(portless.lookup("anything")))
+  expect(error).toBeInstanceOf(Portless.RegistryError)
   expect(error.path).toBe(dbPath)
 })
 
-test("recordEvent, trackConnection, and trackRequests log opt-in events in SQLite", async () => {
-  const options = isolatedOptions("tracking")
-
-  await Effect.runPromise(
+test("record adds custom events to the registered instance, and events filters and limits them", async () => {
+  const options = isolatedOptions("record")
+  await withRegistry(options)(
     Effect.scoped(
       Effect.gen(function* () {
-        yield* Portless.register("api", "http://127.0.0.1:7777", options)
-        yield* Portless.recordEvent("api", "custom", "hello", options)
-        yield* Effect.scoped(Portless.trackConnection("api", "client-1", options))
+        const portless = yield* registry
+        yield* portless.register("api", "http://127.0.0.1:7777")
+        yield* portless.record("api", "reload", "config updated")
+        yield* portless.record("other", "ping")
       })
     )
   )
 
-  const routes = [
-    HttpRouter.route(
-      "GET",
-      "/ping",
-      Portless.trackRequests("api", options)(Portless.loopbackOnly(HttpServerResponse.text("pong")))
-    ),
-  ]
-  const http = HttpRouter.toWebHandler(HttpRouter.addAll(routes), { disableLogger: true })
-  try {
-    const response = await http.handler(new Request("http://127.0.0.1/ping", { headers: { host: "127.0.0.1" } }))
-    expect(response.status).toBe(200)
-    expect(await response.text()).toBe("pong")
-  } finally {
-    await http.dispose()
-  }
-
-  const allEvents = await Effect.runPromise(Portless.events("api", options))
-  expect(allEvents.map((event) => event.kind)).toEqual([
-    "request",
-    "stopped",
-    "disconnected",
-    "connected",
-    "custom",
-    "started",
+  const events = await useRegistry(options, (portless) => portless.events({ name: "api" }))
+  expect(events.map((event) => [event.kind, event.detail])).toEqual([
+    ["stopped", Option.some("http://127.0.0.1:7777")],
+    ["reload", Option.some("config updated")],
+    ["started", Option.some("http://127.0.0.1:7777")],
   ])
-  expect(Option.getOrElse(allEvents[0]?.detail ?? Option.none(), () => "")).toContain("GET /ping 200")
-
-  const limited = await Effect.runPromise(Portless.events("api", { ...options, limit: 2 }))
-  expect(limited).toHaveLength(2)
-  expect(limited.map((event) => event.kind)).toEqual(["request", "stopped"])
+  expect(new Set(events.map((event) => event.instanceId)).size).toBe(1)
+  expect(await eventKinds(options, { limit: 2 })).toEqual(["stopped", "ping"])
 })
 
 test("elib portless ls and events report live services and history from XDG_STATE_HOME", async () => {
-  const stateHome = join(temp, "cli", "state-home")
-  const runtimeDir = join(temp, "cli", "runtime")
-  const options: Portless.RegistryOptions = {
-    stateDir: join(stateHome, "portless"),
-    runtimeDir,
-  }
-  const server = startServer("cli-ok", "demo", options)
+  const options = isolatedOptions("cli")
+  const server = startServer("cli-ok", named("demo", options))
   try {
     const url = await server.ready
-    const lsOut = await runElib(["portless", "ls"], stateHome, runtimeDir)
-    expect(lsOut.code).toBe(0)
-    expect(lsOut.stdout).toContain("demo")
-    expect(lsOut.stdout).toContain(url)
-    expect(lsOut.stdout).toContain(String(process.pid))
+    const ls = await runElib(["portless", "ls"], options)
+    expect(ls.code).toBe(0)
+    expect(ls.stdout).toContain(`demo  ${url}  ${process.pid}`)
 
-    const lsJson = await runElib(["portless", "ls", "--json"], stateHome, runtimeDir)
+    const lsJson = await runElib(["portless", "ls", "--json"], options)
     expect(lsJson.code).toBe(0)
-    const parsedServices = JSON.parse(lsJson.stdout) as ReadonlyArray<Portless.ServiceEntry>
-    expect(parsedServices).toHaveLength(1)
-    expect(parsedServices[0]?.name).toBe("demo")
-    expect(parsedServices[0]?.url).toBe(url)
+    expect(JSON.parse(lsJson.stdout)).toMatchObject([{ name: "demo", url, pid: process.pid }])
 
-    const eventsOut = await runElib(["portless", "events", "demo", "--json"], stateHome, runtimeDir)
-    expect(eventsOut.code).toBe(0)
-    const parsedEvents = JSON.parse(eventsOut.stdout) as ReadonlyArray<{ readonly kind: string; readonly name: string }>
-    expect(parsedEvents.map((event) => event.kind)).toEqual(["started"])
+    const eventsJson = await runElib(["portless", "events", "demo", "--json"], options)
+    expect(eventsJson.code).toBe(0)
+    expect(JSON.parse(eventsJson.stdout)).toMatchObject([{ name: "demo", kind: "started", detail: url }])
   } finally {
     server.stop()
     await server.running
   }
 
-  const afterStop = await runElib(["portless", "events", "demo"], stateHome, runtimeDir)
+  const afterStop = await runElib(["portless", "events", "demo"], options)
   expect(afterStop.code).toBe(0)
   expect(afterStop.stdout).toContain("stopped")
   expect(afterStop.stdout).toContain("started")

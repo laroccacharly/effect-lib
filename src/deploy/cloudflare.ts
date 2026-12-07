@@ -31,11 +31,10 @@ export const workerHealth = (urlName: string): Verification => {
   const url = workerUrl(urlName)
   return {
     secrets: [url],
-    wait: ({ version }) =>
-      Effect.gen(function* () {
-        const origin = Redacted.value(yield* url.resolve)
-        const healthUrl = yield* waitForHealth(origin, version)
-        yield* Console.log(`${healthUrl} answers ${version}`)
-      }),
+    wait: Effect.fn("deploy.workerHealth")(function* ({ version }: { readonly version: string }) {
+      const origin = Redacted.value(yield* url.resolve)
+      const healthUrl = yield* waitForHealth(origin, version)
+      yield* Console.log(`${healthUrl} answers ${version}`)
+    }),
   }
 }
