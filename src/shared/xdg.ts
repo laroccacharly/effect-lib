@@ -1,4 +1,4 @@
-import { homedir } from "node:os"
+import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 
 // The XDG spec treats an empty variable as unset.
@@ -15,3 +15,6 @@ export const configHome = () => directoryFromEnv("XDG_CONFIG_HOME", join(homedir
 
 // $XDG_STATE_HOME, ~/.local/state when unset.
 export const stateHome = () => directoryFromEnv("XDG_STATE_HOME", join(homedir(), ".local", "state"))
+
+// $XDG_RUNTIME_DIR, os.tmpdir() when unset.
+export const runtimeDir = () => directoryFromEnv("XDG_RUNTIME_DIR", tmpdir())

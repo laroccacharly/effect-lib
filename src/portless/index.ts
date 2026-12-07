@@ -1,2 +1,5 @@
+export { PortlessError } from "./errors.ts"
+export { isLoopbackHost, loopbackOnly, type LoopbackHandler } from "./loopback.ts"
 export * from "./server.ts"
+export { announce, announceUrl, published, readUrl, urlPath, type UrlFileOptions } from "./url.ts"
 export * from "../shared/socket-server.ts"

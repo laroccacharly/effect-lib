@@ -95,9 +95,12 @@ test("mistakes in a query fail to compile", () => {
   sql(`SELECT id AS value, title AS value FROM notes`)
   // @ts-expect-error one statement per string
   sql(`DELETE FROM notes; DELETE FROM notes`)
-  const which = Math.random() > 0.5 ? "SELECT id FROM notes WHERE id = :id" : "SELECT id FROM notes WHERE title = :title"
+  const pick = () => {
+    if (Math.random() > 0.5) return "SELECT id FROM notes WHERE id = :id" as const
+    return "SELECT id FROM notes WHERE title = :title" as const
+  }
   // @ts-expect-error a query is one literal string, not a union
-  sql(which)
+  sql(pick())
   // @ts-expect-error id is a number
   void deleteNote({ id: "1" })
 })
