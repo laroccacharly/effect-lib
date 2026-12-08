@@ -1,4 +1,4 @@
-import { type Array, Context, Effect, Layer, Redacted, Schema } from "effect"
+import { Array as Arr, Context, Effect, Layer, Record as Rec, Redacted, Schema } from "effect"
 import { type HttpClient, HttpClientRequest, type HttpClientResponse } from "effect/http"
 import type { CredentialsError, Keyring } from "../credentials/keyring.ts"
 import { secret } from "../credentials/secret.ts"
@@ -35,7 +35,7 @@ export interface ImageOptions {
   readonly model?: string
 }
 
-export class OpenAIImageError extends Schema.TaggedError<OpenAIImageError>()("OpenAIImageError", {
+export class OpenAIImageError extends Schema.TaggedError<OpenAIImageError, { readonly brand: unique symbol }>()("OpenAIImageError", {
   message: Schema.String,
 }) {}
 
@@ -45,9 +45,9 @@ export class OpenAIImage extends Context.Service<
     // A new PNG from the prompt.
     readonly generate: (prompt: string, options?: ImageOptions) => Effect.Effect<Uint8Array<ArrayBuffer>, OpenAIImageError | CredentialsError>
     // A new PNG from the prompt and reference images, e.g. `Bun.file(path)`.
-    readonly edit: (prompt: string, images: Array.NonEmptyReadonlyArray<Blob>, options?: ImageOptions) => Effect.Effect<Uint8Array<ArrayBuffer>, OpenAIImageError | CredentialsError>
+    readonly edit: (prompt: string, images: Arr.NonEmptyReadonlyArray<Blob>, options?: ImageOptions) => Effect.Effect<Uint8Array<ArrayBuffer>, OpenAIImageError | CredentialsError>
   }
->()("effect-lib/openai-image/OpenAIImage") {}
+>()("effect-lib/openai-image/client/OpenAIImage") {}
 
 const Images = Schema.Struct({ data: Schema.NonEmptyArray(Schema.Struct({ b64_json: Schema.String })) })
 
@@ -67,7 +67,8 @@ const settings = (options: ImageOptions) => ({
 // The first image of a 2xx response; otherwise fails with OpenAI's error message when it sends one.
 const decodeImage = Effect.fnUntraced(function* (response: HttpClientResponse.HttpClientResponse) {
   if (!isOk(response)) {
-    return yield* new OpenAIImageError({ message: `OpenAI Images answered ${response.status}: ${errorMessage(yield* response.text)}` })
+    const body = yield* response.text
+    return yield* new OpenAIImageError({ message: `OpenAI Images answered ${response.status}: ${errorMessage(body)}` })
   }
   const images = yield* response.json.pipe(Effect.flatMap(Schema.decodeUnknownEffect(Images)))
   return new Uint8Array(Buffer.from(images.data[0].b64_json, "base64"))
@@ -103,14 +104,14 @@ export const make = Effect.fn("openaiImage.make")(function* (
 
   const edit = Effect.fn("OpenAIImage.edit")(function* edit(
     prompt: string,
-    images: Array.NonEmptyReadonlyArray<Blob>,
+    images: Arr.NonEmptyReadonlyArray<Blob>,
     imageOptions: ImageOptions = {}
   ): Effect.fn.Return<Uint8Array<ArrayBuffer>, OpenAIImageError | CredentialsError> {
     const form = new FormData()
-    for (const [field, value] of Object.entries({ ...settings(imageOptions), n: "1", prompt })) {
+    for (const [field, value] of Rec.toEntries({ ...settings(imageOptions), n: "1", prompt })) {
       form.append(field, value)
     }
-    images.forEach((image, index) => form.append("image[]", image, `image-${index}`))
+    Arr.forEach(images, (image, index) => form.append("image[]", image, `image-${index}`))
     return yield* send("edit", HttpClientRequest.post("/v1/images/edits").pipe(HttpClientRequest.bodyFormData(form)))
   })
 

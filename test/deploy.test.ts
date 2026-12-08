@@ -1,12 +1,10 @@
 import { afterAll, afterEach, beforeEach, expect, test } from "bun:test"
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
 import { BunServices } from "@effect/platform-bun"
-import { ConfigProvider, Effect, Option, Schema } from "effect"
+import { Array as Arr, ConfigProvider, Effect, FileSystem, Option, Record as Rec, Schema, type Scope, String as Str } from "effect"
 import { Command } from "effect/cli"
 import { layer, memoryKeyring, secret } from "../src/credentials/index.ts"
 import { type AppSecret, Cloudflare, commitVersion, type DeployOptions, make, type Settings, workerVersion } from "../src/deploy/index.ts"
+import { runTest, type TestServices } from "./harness.ts"
 
 const EmailAuthSecret = secret("EMAIL_AUTH_SECRET")
 const PushToken = secret("PUSH_TOKEN", { optional: true })
@@ -48,150 +46,228 @@ env > alchemy-env
 exit \${FAKE_ALCHEMY_EXIT:-0}
 `
 
-let project = ""
+// deploy reads the shell's environment and runs in the current directory, as `bun run deploy` does; tests set both.
 const originalDirectory = process.cwd()
+// oxlint-disable-next-line effecttsgo/process-env -- the shell environment deploy reads, restored after each test
 const originalEnv = { ...process.env }
+
+// Exports `name` in the shell deploy reads, until the test ends.
+const exportInShell = (name: string, value: string) => {
+  // oxlint-disable-next-line effecttsgo/process-env -- the shell environment deploy reads
+  process.env[name] = value
+}
+
+let project = ""
+
+const inProject = (name: string) => `${project}/${name}`
 
 const git = (...args: ReadonlyArray<string>) => Bun.spawnSync(["git", "-c", "user.name=test", "-c", "user.email=test@example.com", ...args], { cwd: project })
 
-const projectVersion = () => Effect.runPromise(commitVersion(project))
+// Read when it runs, since each test has its own project.
+const projectVersion = Effect.sync(() => project).pipe(Effect.flatMap((directory) => commitVersion(directory)))
 
-beforeEach(async () => {
-  project = await mkdtemp(join(tmpdir(), "deploy-"))
-  await writeFile(join(project, "worker.ts"), "export default {}\n")
+// A git checkout with one commit and the fake alchemy.
+const makeProject = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem
+  project = yield* fs.makeTempDirectory({ prefix: "deploy-" })
+  yield* fs.writeFileString(inProject("worker.ts"), "export default {}\n")
   git("init", "-q")
   git("add", "worker.ts")
   git("commit", "-qm", "first")
-  await mkdir(join(project, "node_modules", ".bin"), { recursive: true })
-  await writeFile(join(project, "node_modules", ".bin", "alchemy"), fakeAlchemy)
-  await chmod(join(project, "node_modules", ".bin", "alchemy"), 0o755)
+  yield* fs.makeDirectory(inProject("node_modules/.bin"), { recursive: true })
+  yield* fs.writeFileString(inProject("node_modules/.bin/alchemy"), fakeAlchemy)
+  yield* fs.chmod(inProject("node_modules/.bin/alchemy"), 0o755)
   process.chdir(project)
-  process.env["XDG_CONFIG_HOME"] = join(project, "config")
-  served = Option.some(await projectVersion())
+  exportInShell("XDG_CONFIG_HOME", inProject("config"))
+  const version = yield* projectVersion
+  served = Option.some(version)
   healthChecks = 0
 })
 
+beforeEach(() => runTest(makeProject))
+
 afterEach(() => {
   process.chdir(originalDirectory)
+  // oxlint-disable-next-line effecttsgo/process-env -- restores the shell environment deploy reads
   process.env = { ...originalEnv }
+  return runTest(FileSystem.FileSystem.use((fs) => fs.remove(project, { recursive: true, force: true })))
 })
 
-// Runs `bun run deploy <args>` with `env` as the secrets' environment and `stored` in the keyring, never the real ones.
-const runDeploy = <S extends Settings>(options: DeployOptions<S>, args: ReadonlyArray<string>, env: Record<string, string> = {}, keyring: Record<string, string> = stored) => {
-  const deploy = make(options)
-  return Effect.runPromise(
-    Command.runWith(deploy.command, { version: "0.0.0" })(args).pipe(
-      Effect.provide(layer(memoryKeyring(keyring))),
-      Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnvRecord(env)),
-      Effect.provide(BunServices.layer)
+// `bun run deploy <args>` with `env` as the secrets' environment and `keyring` in the keyring, never the real ones.
+const deploy = <S extends Settings>(options: DeployOptions<S>, args: ReadonlyArray<string>, env: Record<string, string> = {}, keyring: Record<string, string> = stored) =>
+  Command.runWith(make(options).command, { version: "0.0.0" })(args).pipe(
+    Effect.provide(layer(memoryKeyring(keyring))),
+    Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnvRecord(env)),
+    Effect.provide(BunServices.layer)
+  )
+
+// What a failed deploy says.
+const deployFailure = <S extends Settings>(...args: Parameters<typeof deploy<S>>) => deploy(...args).pipe(Effect.flip, Effect.map((error) => error.message))
+
+const run = <A, E>(body: Effect.Effect<A, E, TestServices | Scope.Scope>) => runTest(body)
+
+// A file of `NAME=value` lines the fakes wrote, by name.
+const readEnvFile = (name: string) =>
+  FileSystem.FileSystem.use((fs) => fs.readFileString(inProject(name))).pipe(
+    Effect.map((text) =>
+      Rec.fromEntries(
+        Arr.map(Str.split(Str.trim(text), "\n"), (line): readonly [string, string] => {
+          const [key, value = ""] = Str.split(line, /=(.*)/su)
+          return [key, value]
+        })
+      )
     )
   )
-}
 
-const readEnvFile = async (name: string) => Object.fromEntries((await readFile(join(project, name), "utf8")).trim().split("\n").map((line) => line.split(/=(.*)/su).slice(0, 2)))
+const alchemyArgs = FileSystem.FileSystem.use((fs) => fs.readFileString(inProject("alchemy-args"))).pipe(Effect.map((text) => Str.split(Str.trim(text), "\n")))
 
-const alchemyArgs = async () => (await readFile(join(project, "alchemy-args"), "utf8")).trim().split("\n")
+const exists = (name: string) => FileSystem.FileSystem.use((fs) => fs.exists(inProject(name)))
 
-const exists = async (name: string) => await Bun.file(join(project, name)).exists()
+// The Worker serves `version` after `delay`, as a deploy rolling out would.
+const serveLater = (delay: number, version: Option.Option<string>) => Effect.forkChild(Effect.sleep(delay).pipe(Effect.andThen(Effect.sync(() => (served = version)))))
 
 const recordBuildEnv = ["sh", "-c", 'env > "$0"', "build-env"] as const
 
-test("builds with the settings but no secret, then deploys with the keyring's token, the secrets and the settings", async () => {
-  const options = { app: "demo", secrets: workerSecrets(EmailAuthSecret, PushToken), verification: workerHealth, settings: DeploySettings, build: recordBuildEnv, stage: "prod" }
-  await runDeploy(options, ["config", "set", "PUBLIC_URL", "https://demo.example.com"])
-  process.env["CLOUDFLARE_API_TOKEN"] = "shell-token"
-  await runDeploy(options, [], { EMAIL_AUTH_SECRET: "signing-secret" })
+test("builds with the settings but no secret, then deploys with the keyring's token, the secrets and the settings", () =>
+  run(
+    Effect.gen(function* () {
+      const options = { app: "demo", secrets: workerSecrets(EmailAuthSecret, PushToken), verification: workerHealth, settings: DeploySettings, build: recordBuildEnv, stage: "prod" }
+      yield* deploy(options, ["config", "set", "PUBLIC_URL", "https://demo.example.com"])
+      exportInShell("CLOUDFLARE_API_TOKEN", "shell-token")
+      yield* deploy(options, [], { EMAIL_AUTH_SECRET: "signing-secret" })
 
-  const built = await readEnvFile("build-env")
-  expect(built["PUBLIC_URL"]).toBe("https://demo.example.com")
-  expect(built["CLOUDFLARE_API_TOKEN"]).toBeUndefined()
-  expect(built["EMAIL_AUTH_SECRET"]).toBeUndefined()
-  expect(built["ALCHEMY_STATE_PASSPHRASE"]).toBeUndefined()
-  expect(built["DEMO_URL"]).toBe(worker.url.origin)
-  expect(built["CLOUDFLARE_ACCOUNT_ID"]).toBe("account")
+      const built = yield* readEnvFile("build-env")
+      expect(built["PUBLIC_URL"]).toBe("https://demo.example.com")
+      expect(built["CLOUDFLARE_API_TOKEN"]).toBeUndefined()
+      expect(built["EMAIL_AUTH_SECRET"]).toBeUndefined()
+      expect(built["ALCHEMY_STATE_PASSPHRASE"]).toBeUndefined()
+      expect(built["DEMO_URL"]).toBe(worker.url.origin)
+      expect(built["CLOUDFLARE_ACCOUNT_ID"]).toBe("account")
 
-  expect(await alchemyArgs()).toEqual(["deploy", "--yes", "--stage", "prod"])
-  const deployed = await readEnvFile("alchemy-env")
-  expect(deployed["CLOUDFLARE_API_TOKEN"]).toBe("worker-token")
-  expect(deployed["CLOUDFLARE_ACCOUNT_ID"]).toBe("account")
-  expect(deployed["EMAIL_AUTH_SECRET"]).toBe("signing-secret")
-  expect(deployed["ALCHEMY_STATE_PASSPHRASE"]).toBe("state-passphrase")
-  expect(deployed["PUSH_TOKEN"]).toBeUndefined()
-  expect(deployed["PUBLIC_URL"]).toBe("https://demo.example.com")
-  expect(deployed["DEMO_URL"]).toBe(worker.url.origin)
-  expect(deployed["DEPLOY_VERSION"]).toBe(await projectVersion())
-})
+      const args = yield* alchemyArgs
+      expect(args).toEqual(["deploy", "--yes", "--stage", "prod"])
+      const deployed = yield* readEnvFile("alchemy-env")
+      const version = yield* projectVersion
+      expect(deployed["CLOUDFLARE_API_TOKEN"]).toBe("worker-token")
+      expect(deployed["CLOUDFLARE_ACCOUNT_ID"]).toBe("account")
+      expect(deployed["EMAIL_AUTH_SECRET"]).toBe("signing-secret")
+      expect(deployed["ALCHEMY_STATE_PASSPHRASE"]).toBe("state-passphrase")
+      expect(deployed["PUSH_TOKEN"]).toBeUndefined()
+      expect(deployed["PUBLIC_URL"]).toBe("https://demo.example.com")
+      expect(deployed["DEMO_URL"]).toBe(worker.url.origin)
+      expect(deployed["DEPLOY_VERSION"]).toBe(version)
+    })
+  ))
 
-test("the deployed version is the commit, -dirty with uncommitted changes", async () => {
-  const commit = git("rev-parse", "--short", "HEAD").stdout.toString().trim()
-  expect(await projectVersion()).toBe(commit)
-  await writeFile(join(project, "worker.ts"), "export default { changed: true }\n")
-  served = Option.some(`${commit}-dirty`)
-  await runDeploy({ app: "demo", secrets: workerSecrets(), verification: workerHealth }, [])
-  expect((await readEnvFile("alchemy-env"))["DEPLOY_VERSION"]).toBe(`${commit}-dirty`)
-})
+test("the deployed version is the commit, -dirty with uncommitted changes", () =>
+  run(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const commit = Str.trim(git("rev-parse", "--short", "HEAD").stdout.toString())
+      const clean = yield* projectVersion
+      expect(clean).toBe(commit)
+      yield* fs.writeFileString(inProject("worker.ts"), "export default { changed: true }\n")
+      served = Option.some(`${commit}-dirty`)
+      yield* deploy({ app: "demo", secrets: workerSecrets(), verification: workerHealth }, [])
+      const deployed = yield* readEnvFile("alchemy-env")
+      expect(deployed["DEPLOY_VERSION"]).toBe(`${commit}-dirty`)
+    })
+  ))
 
-test("a Worker's version is DEPLOY_VERSION, the commit where it is unset", async () => {
-  const versionWith = (env: Record<string, string>) => Effect.runPromise(workerVersion(project).pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromUnknown(env)))))
-  expect(await versionWith({ DEPLOY_VERSION: "abc1234" })).toBe("abc1234")
-  expect(await versionWith({})).toBe(await projectVersion())
-})
+test("a Worker's version is DEPLOY_VERSION, the commit where it is unset", () =>
+  run(
+    Effect.gen(function* () {
+      const versionWith = (env: Record<string, string>) => workerVersion(project).pipe(Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromUnknown(env)))
+      const set = yield* versionWith({ DEPLOY_VERSION: "abc1234" })
+      expect(set).toBe("abc1234")
+      const unset = yield* versionWith({})
+      const commit = yield* projectVersion
+      expect(unset).toBe(commit)
+    })
+  ))
 
-test("deploy waits until /health answers the version just deployed", async () => {
-  const deployed = served
-  served = Option.none()
-  setTimeout(() => {
-    served = Option.some("0000000")
-  }, 200)
-  setTimeout(() => {
-    served = deployed
-  }, 600)
-  await runDeploy({ app: "demo", secrets: workerSecrets(), verification: workerHealth }, [])
-  expect(healthChecks).toBeGreaterThan(1)
-})
+test("deploy waits until /health answers the version just deployed", () =>
+  run(
+    Effect.gen(function* () {
+      const deployed = served
+      served = Option.none()
+      yield* serveLater(200, Option.some("0000000"))
+      yield* serveLater(600, deployed)
+      yield* deploy({ app: "demo", secrets: workerSecrets(), verification: workerHealth }, [])
+      expect(healthChecks).toBeGreaterThan(1)
+    })
+  ))
 
-test("deploy fails when /health still answers another version after 10 seconds", async () => {
-  served = Option.some("04a40f3")
-  const error = await runDeploy({ app: "demo", secrets: workerSecrets(), verification: workerHealth }, []).catch((failure: Error) => failure)
-  expect(String(error)).toContain(`${worker.url.origin}/health still answers 04a40f3, not ${await projectVersion()}`)
-}, 15_000)
+test(
+  "deploy fails when /health still answers another version after 10 seconds",
+  () =>
+    run(
+      Effect.gen(function* () {
+        served = Option.some("04a40f3")
+        const error = yield* deployFailure({ app: "demo", secrets: workerSecrets(), verification: workerHealth }, [])
+        const version = yield* projectVersion
+        expect(error).toContain(`${worker.url.origin}/health still answers 04a40f3, not ${version}`)
+      })
+    ),
+  15_000
+)
 
-test("check waits for /health to answer this checkout's version, with only the url and no alchemy", async () => {
-  const deployedVersion = await projectVersion()
-  served = Option.none()
-  setTimeout(() => {
-    served = Option.some(deployedVersion)
-  }, 300)
-  await runDeploy({ app: "demo", secrets: workerSecrets(EmailAuthSecret), verification: workerHealth, build: recordBuildEnv }, ["check"], {}, { DEMO_URL: worker.url.origin })
-  expect(healthChecks).toBeGreaterThan(1)
-  expect(await exists("build-env")).toBe(false)
-  expect(await exists("alchemy-args")).toBe(false)
-})
+test("check waits for /health to answer this checkout's version, with only the url and no alchemy", () =>
+  run(
+    Effect.gen(function* () {
+      const deployedVersion = yield* projectVersion
+      served = Option.none()
+      yield* serveLater(300, Option.some(deployedVersion))
+      yield* deploy({ app: "demo", secrets: workerSecrets(EmailAuthSecret), verification: workerHealth, build: recordBuildEnv }, ["check"], {}, { DEMO_URL: worker.url.origin })
+      expect(healthChecks).toBeGreaterThan(1)
+      const outputs = yield* Effect.all([exists("build-env"), exists("alchemy-args")])
+      expect(outputs).toEqual([false, false])
+    })
+  ))
 
-test("a url that is no https origin fails before building", async () => {
-  const error = await runDeploy({ app: "demo", secrets: workerSecrets(), verification: workerHealth, build: recordBuildEnv }, [], {}, { ...stored, DEMO_URL: "http://demo.example.com" }).catch((failure: Error) => failure)
-  expect(String(error)).toContain("DEMO_URL")
-  expect(await exists("build-env")).toBe(false)
-})
+test("a url that is no https origin fails before building", () =>
+  run(
+    Effect.gen(function* () {
+      const error = yield* deployFailure({ app: "demo", secrets: workerSecrets(), verification: workerHealth, build: recordBuildEnv }, [], {}, { ...stored, DEMO_URL: "http://demo.example.com" })
+      expect(error).toContain("DEMO_URL")
+      const built = yield* exists("build-env")
+      expect(built).toBe(false)
+    })
+  ))
 
-test("a checkout outside git fails before building", async () => {
-  await rm(join(project, ".git"), { recursive: true })
-  const error = await runDeploy({ app: "demo", secrets: workerSecrets(), verification: workerHealth, build: recordBuildEnv }, []).catch((failure: Error) => failure)
-  expect(String(error)).toContain("git describe failed")
-  expect(await exists("build-env")).toBe(false)
-})
+test("a checkout outside git fails before building", () =>
+  run(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      yield* fs.remove(inProject(".git"), { recursive: true })
+      const error = yield* deployFailure({ app: "demo", secrets: workerSecrets(), verification: workerHealth, build: recordBuildEnv }, [])
+      expect(error).toContain("git describe failed")
+      const built = yield* exists("build-env")
+      expect(built).toBe(false)
+    })
+  ))
 
-test("an app can deploy with another token, such as CLOUDFLARE_API_TOKEN", async () => {
-  await runDeploy({ app: "demo", secrets: Cloudflare.deploySecrets("CLOUDFLARE_API_TOKEN"), verification: workerHealth }, [], {}, { ...stored, CLOUDFLARE_API_TOKEN: "app-token" })
-  expect((await readEnvFile("alchemy-env"))["CLOUDFLARE_API_TOKEN"]).toBe("app-token")
-})
+test("an app can deploy with another token, such as CLOUDFLARE_API_TOKEN", () =>
+  run(
+    Effect.gen(function* () {
+      yield* deploy({ app: "demo", secrets: Cloudflare.deploySecrets("CLOUDFLARE_API_TOKEN"), verification: workerHealth }, [], {}, { ...stored, CLOUDFLARE_API_TOKEN: "app-token" })
+      const deployed = yield* readEnvFile("alchemy-env")
+      expect(deployed["CLOUDFLARE_API_TOKEN"]).toBe("app-token")
+    })
+  ))
 
-test("does not inherit an optional credential's alias when its source is absent", async () => {
-  process.env["NUMBER_ALIAS"] = "not a number"
-  await runDeploy({ app: "demo", secrets: [secret("OPTIONAL_NUMBER", { optional: true, schema: Schema.String.check(Schema.isPattern(/^\d+$/u)), sensitive: false, exportAs: "NUMBER_ALIAS" })], build: recordBuildEnv }, [])
-  expect((await readEnvFile("alchemy-env"))["NUMBER_ALIAS"]).toBeUndefined()
-  expect((await readEnvFile("build-env"))["NUMBER_ALIAS"]).toBeUndefined()
-})
+test("does not inherit an optional credential's alias when its source is absent", () =>
+  run(
+    Effect.gen(function* () {
+      exportInShell("NUMBER_ALIAS", "not a number")
+      const optionalNumber = secret("OPTIONAL_NUMBER", { optional: true, schema: Schema.String.check(Schema.isPattern(/^\d+$/u)), sensitive: false, exportAs: "NUMBER_ALIAS" })
+      yield* deploy({ app: "demo", secrets: [optionalNumber], build: recordBuildEnv }, [])
+      const deployed = yield* readEnvFile("alchemy-env")
+      expect(deployed["NUMBER_ALIAS"]).toBeUndefined()
+      const built = yield* readEnvFile("build-env")
+      expect(built["NUMBER_ALIAS"]).toBeUndefined()
+    })
+  ))
 
 test("rejects conflicting source and destination definitions before exposing auth commands", () => {
   const publicEmail = secret("EMAIL_AUTH_SECRET", { sensitive: false })
@@ -201,94 +277,132 @@ test("rejects conflicting source and destination definitions before exposing aut
   expect(() => make({ app: "demo", secrets: [EmailAuthSecret, pushAsEmail] })).toThrow("Multiple deploy secrets export as EMAIL_AUTH_SECRET")
 })
 
-test("the build never sees a sensitive secret, even one exported in the shell", async () => {
-  process.env["EMAIL_AUTH_SECRET"] = "shell-secret"
-  process.env["WORKER_CLOUDFLARE_API_TOKEN"] = "shell-worker-token"
-  await runDeploy({ app: "demo", secrets: workerSecrets(EmailAuthSecret), verification: workerHealth, build: recordBuildEnv }, [], { EMAIL_AUTH_SECRET: "shell-secret" })
-  const built = await readEnvFile("build-env")
-  expect(built["EMAIL_AUTH_SECRET"]).toBeUndefined()
-  expect(built["WORKER_CLOUDFLARE_API_TOKEN"]).toBeUndefined()
-  expect((await readEnvFile("alchemy-env"))["EMAIL_AUTH_SECRET"]).toBe("shell-secret")
-})
+test("the build never sees a sensitive secret, even one exported in the shell", () =>
+  run(
+    Effect.gen(function* () {
+      exportInShell("EMAIL_AUTH_SECRET", "shell-secret")
+      exportInShell("WORKER_CLOUDFLARE_API_TOKEN", "shell-worker-token")
+      yield* deploy({ app: "demo", secrets: workerSecrets(EmailAuthSecret), verification: workerHealth, build: recordBuildEnv }, [], { EMAIL_AUTH_SECRET: "shell-secret" })
+      const built = yield* readEnvFile("build-env")
+      expect(built["EMAIL_AUTH_SECRET"]).toBeUndefined()
+      expect(built["WORKER_CLOUDFLARE_API_TOKEN"]).toBeUndefined()
+      const deployed = yield* readEnvFile("alchemy-env")
+      expect(deployed["EMAIL_AUTH_SECRET"]).toBe("shell-secret")
+    })
+  ))
 
-test("a variable in the shell wins over the saved setting", async () => {
-  const options = { app: "demo", secrets: workerSecrets(), verification: workerHealth, settings: DeploySettings }
-  await runDeploy(options, ["config", "set", "PUBLIC_URL", "https://saved.example.com"])
-  process.env["PUBLIC_URL"] = "https://shell.example.com"
-  await runDeploy(options, [])
-  expect((await readEnvFile("alchemy-env"))["PUBLIC_URL"]).toBe("https://shell.example.com")
-})
+test("a variable in the shell wins over the saved setting", () =>
+  run(
+    Effect.gen(function* () {
+      const options = { app: "demo", secrets: workerSecrets(), verification: workerHealth, settings: DeploySettings }
+      yield* deploy(options, ["config", "set", "PUBLIC_URL", "https://saved.example.com"])
+      exportInShell("PUBLIC_URL", "https://shell.example.com")
+      yield* deploy(options, [])
+      const deployed = yield* readEnvFile("alchemy-env")
+      expect(deployed["PUBLIC_URL"]).toBe("https://shell.example.com")
+    })
+  ))
 
-test("a missing secret fails before building", async () => {
-  const error = await runDeploy({ app: "demo", secrets: workerSecrets(EmailAuthSecret), verification: workerHealth, build: recordBuildEnv }, []).catch((failure: Error) => failure)
-  expect(String(error)).toContain("EMAIL_AUTH_SECRET")
-  expect(await exists("build-env")).toBe(false)
-  expect(await exists("alchemy-args")).toBe(false)
-})
+test("a missing secret fails before building", () =>
+  run(
+    Effect.gen(function* () {
+      const error = yield* deployFailure({ app: "demo", secrets: workerSecrets(EmailAuthSecret), verification: workerHealth, build: recordBuildEnv }, [])
+      expect(error).toContain("EMAIL_AUTH_SECRET")
+      const outputs = yield* Effect.all([exists("build-env"), exists("alchemy-args")])
+      expect(outputs).toEqual([false, false])
+    })
+  ))
 
 const recordPreflightEnv = ["sh", "-c", 'env > "$0"', "preflight-env"] as const
 
-test("preflight checks run first, without secrets, then build and deploy", async () => {
-  await runDeploy({ app: "demo", secrets: workerSecrets(EmailAuthSecret), verification: workerHealth, preflight: [recordPreflightEnv, ["true"]], build: recordBuildEnv }, [], {
-    EMAIL_AUTH_SECRET: "shell-secret",
-  })
-  const checked = await readEnvFile("preflight-env")
-  expect(checked["EMAIL_AUTH_SECRET"]).toBeUndefined()
-  expect(checked["WORKER_CLOUDFLARE_API_TOKEN"]).toBeUndefined()
-  expect(await exists("build-env")).toBe(true)
-  expect(await alchemyArgs()).toEqual(["deploy", "--yes"])
-})
+test("preflight checks run first, without secrets, then build and deploy", () =>
+  run(
+    Effect.gen(function* () {
+      yield* deploy(
+        { app: "demo", secrets: workerSecrets(EmailAuthSecret), verification: workerHealth, preflight: [recordPreflightEnv, ["true"]], build: recordBuildEnv },
+        [],
+        { EMAIL_AUTH_SECRET: "shell-secret" }
+      )
+      const checked = yield* readEnvFile("preflight-env")
+      expect(checked["EMAIL_AUTH_SECRET"]).toBeUndefined()
+      expect(checked["WORKER_CLOUDFLARE_API_TOKEN"]).toBeUndefined()
+      const built = yield* exists("build-env")
+      expect(built).toBe(true)
+      const args = yield* alchemyArgs
+      expect(args).toEqual(["deploy", "--yes"])
+    })
+  ))
 
-test("a failing preflight check stops the deploy before the secrets, the build and alchemy", async () => {
-  const error = await runDeploy(
-    { app: "demo", secrets: workerSecrets(EmailAuthSecret), verification: workerHealth, preflight: [["false"], recordPreflightEnv], build: recordBuildEnv },
-    ["plan"],
-    {},
-    {}
-  ).catch((failure: Error) => failure)
-  expect(String(error)).toContain("false exited with 1")
-  expect(await exists("preflight-env")).toBe(false)
-  expect(await exists("build-env")).toBe(false)
-  expect(await exists("alchemy-args")).toBe(false)
-})
+test("a failing preflight check stops the deploy before the secrets, the build and alchemy", () =>
+  run(
+    Effect.gen(function* () {
+      const error = yield* deployFailure(
+        { app: "demo", secrets: workerSecrets(EmailAuthSecret), verification: workerHealth, preflight: [["false"], recordPreflightEnv], build: recordBuildEnv },
+        ["plan"],
+        {},
+        {}
+      )
+      expect(error).toContain("false exited with 1")
+      const outputs = yield* Effect.all([exists("preflight-env"), exists("build-env"), exists("alchemy-args")])
+      expect(outputs).toEqual([false, false, false])
+    })
+  ))
 
-test("plan --adopt runs alchemy plan with the version, with no build when none is wired, and never asks /health", async () => {
-  await runDeploy({ app: "demo", secrets: workerSecrets(), verification: workerHealth }, ["plan", "--adopt"])
-  expect(await alchemyArgs()).toEqual(["plan", "--adopt"])
-  expect((await readEnvFile("alchemy-env"))["DEPLOY_VERSION"]).toBe(await projectVersion())
-  expect(healthChecks).toBe(0)
-})
+test("plan --adopt runs alchemy plan with the version, with no build when none is wired, and never asks /health", () =>
+  run(
+    Effect.gen(function* () {
+      yield* deploy({ app: "demo", secrets: workerSecrets(), verification: workerHealth }, ["plan", "--adopt"])
+      const args = yield* alchemyArgs
+      expect(args).toEqual(["plan", "--adopt"])
+      const deployed = yield* readEnvFile("alchemy-env")
+      const version = yield* projectVersion
+      expect(deployed["DEPLOY_VERSION"]).toBe(version)
+      expect(healthChecks).toBe(0)
+    })
+  ))
 
-test("destroy leaves alchemy to ask before deleting", async () => {
-  await runDeploy({ app: "demo", secrets: workerSecrets(), verification: workerHealth, build: recordBuildEnv }, ["destroy"])
-  expect(await alchemyArgs()).toEqual(["destroy"])
-  expect(await exists("build-env")).toBe(false)
-  expect(healthChecks).toBe(0)
-})
+test("destroy leaves alchemy to ask before deleting", () =>
+  run(
+    Effect.gen(function* () {
+      yield* deploy({ app: "demo", secrets: workerSecrets(), verification: workerHealth, build: recordBuildEnv }, ["destroy"])
+      const args = yield* alchemyArgs
+      expect(args).toEqual(["destroy"])
+      const built = yield* exists("build-env")
+      expect(built).toBe(false)
+      expect(healthChecks).toBe(0)
+    })
+  ))
 
-test("an app off Cloudflare, without a url, deploys with its own secrets only and waits for no /health", async () => {
-  const ProjectId = secret("PROJECT_ID", { sensitive: false })
-  const options = { app: "demo", secrets: [ProjectId, EmailAuthSecret], build: recordBuildEnv }
-  served = Option.none()
-  process.env["CLOUDFLARE_API_TOKEN"] = "ambient-token"
-  await runDeploy(options, [], { EMAIL_AUTH_SECRET: "signing-secret" }, { PROJECT_ID: "project" })
+test("an app off Cloudflare, without a url, deploys with its own secrets only and waits for no /health", () =>
+  run(
+    Effect.gen(function* () {
+      const ProjectId = secret("PROJECT_ID", { sensitive: false })
+      const options = { app: "demo", secrets: [ProjectId, EmailAuthSecret], build: recordBuildEnv }
+      served = Option.none()
+      exportInShell("CLOUDFLARE_API_TOKEN", "ambient-token")
+      yield* deploy(options, [], { EMAIL_AUTH_SECRET: "signing-secret" }, { PROJECT_ID: "project" })
 
-  const built = await readEnvFile("build-env")
-  expect(built["CLOUDFLARE_API_TOKEN"]).toBeUndefined()
-  expect(built["PROJECT_ID"]).toBe("project")
-  expect(built["EMAIL_AUTH_SECRET"]).toBeUndefined()
-  const deployed = await readEnvFile("alchemy-env")
-  expect(deployed["PROJECT_ID"]).toBe("project")
-  expect(deployed["EMAIL_AUTH_SECRET"]).toBe("signing-secret")
-  expect(deployed["CLOUDFLARE_API_TOKEN"]).toBeUndefined()
-  expect(deployed["CLOUDFLARE_ACCOUNT_ID"]).toBeUndefined()
-  expect(deployed["DEPLOY_VERSION"]).toBe(await projectVersion())
-  expect(healthChecks).toBe(0)
-})
+      const built = yield* readEnvFile("build-env")
+      expect(built["CLOUDFLARE_API_TOKEN"]).toBeUndefined()
+      expect(built["PROJECT_ID"]).toBe("project")
+      expect(built["EMAIL_AUTH_SECRET"]).toBeUndefined()
+      const deployed = yield* readEnvFile("alchemy-env")
+      const version = yield* projectVersion
+      expect(deployed["PROJECT_ID"]).toBe("project")
+      expect(deployed["EMAIL_AUTH_SECRET"]).toBe("signing-secret")
+      expect(deployed["CLOUDFLARE_API_TOKEN"]).toBeUndefined()
+      expect(deployed["CLOUDFLARE_ACCOUNT_ID"]).toBeUndefined()
+      expect(deployed["DEPLOY_VERSION"]).toBe(version)
+      expect(healthChecks).toBe(0)
+    })
+  ))
 
-test("alchemy exiting with an error fails the deploy", async () => {
-  process.env["FAKE_ALCHEMY_EXIT"] = "3"
-  const error = await runDeploy({ app: "demo", secrets: workerSecrets(), verification: workerHealth }, []).catch((failure: Error) => failure)
-  expect(String(error)).toContain("bunx alchemy deploy --yes exited with 3")
-  expect(healthChecks).toBe(0)
-})
+test("alchemy exiting with an error fails the deploy", () =>
+  run(
+    Effect.gen(function* () {
+      exportInShell("FAKE_ALCHEMY_EXIT", "3")
+      const error = yield* deployFailure({ app: "demo", secrets: workerSecrets(), verification: workerHealth }, [])
+      expect(error).toContain("bunx alchemy deploy --yes exited with 3")
+      expect(healthChecks).toBe(0)
+    })
+  ))

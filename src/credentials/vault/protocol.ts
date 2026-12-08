@@ -1,8 +1,8 @@
 // The vault protocol: a separate process that holds secrets, can be locked, and answers GET /secrets/:name on a Unix socket.
 // Read-only on purpose: apps read through it, and only the vault's own commands change what it holds.
 
-import { join } from "node:path"
 import { Config, Effect, Option, Schema } from "effect"
+import { vaultSocketIn } from "./paths.ts"
 
 export const VaultAnswer = Schema.TaggedUnion({
   found: { value: Schema.String },
@@ -21,7 +21,7 @@ export interface VaultOptions {
 export const secretPath = (name: string) => `/secrets/${encodeURIComponent(name)}`
 
 const defaultSocket = Config.String("EFFECT_LIB_VAULT").pipe(
-  Config.orElse(() => Config.String("XDG_RUNTIME_DIR").pipe(Config.map((directory) => join(directory, "effect-lib", "vault.sock"))))
+  Config.orElse(() => Config.String("XDG_RUNTIME_DIR").pipe(Config.map(vaultSocketIn)))
 )
 
 // None when neither the options nor the environment name a socket.

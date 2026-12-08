@@ -11,6 +11,7 @@ export {
   memoryKeyring,
   SERVICE,
   type Backend,
+  KeyringBackendError,
   type RecoveryOptions,
 } from "./keyring.ts"
 export { make } from "./make.ts"

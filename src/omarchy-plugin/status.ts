@@ -1,6 +1,6 @@
 // The lines `status` logs.
 
-import { Option } from "effect"
+import { Array as Arr, Option } from "effect"
 import type { LinkState } from "./link.ts"
 import type { PluginStatus } from "./plugin.ts"
 import type { ShellPlugin } from "./shell.ts"
@@ -39,6 +39,6 @@ const shellLines = (shell: PluginStatus["shell"]) => {
 export const statusLines = ({ plugin, link, stale, shell }: PluginStatus) => [
   `id:      ${plugin.id}`,
   `link:    ${describeLink(plugin.link, link)}`,
-  ...stale.map((id) => `stale:   ${plugin.pluginsDir}/${id}`),
+  ...Arr.map(stale, (id) => `stale:   ${plugin.pluginsDir}/${id}`),
   ...shellLines(shell),
 ]

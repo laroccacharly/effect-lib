@@ -21,7 +21,7 @@ type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ?
 const assertType = <_ extends true>() => {}
 
 const run = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
-  Effect.runPromise(Effect.scoped(Effect.provide(effect, SqliteClient.layer({ filename: ":memory:" }))))
+  effect.pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" })), Effect.scoped, Effect.runPromise)
 
 const insertNote = sql(`INSERT INTO notes (title, body) VALUES (:title, :body) RETURNING id, title, body`)
 const selectOpen = sql(`SELECT id, title AS name FROM notes WHERE done = :done AND id>=:from ORDER BY id LIMIT :limit`)
@@ -95,18 +95,18 @@ test("mistakes in a query fail to compile", () => {
   sql(`SELECT id AS value, title AS value FROM notes`)
   // @ts-expect-error one statement per string
   sql(`DELETE FROM notes; DELETE FROM notes`)
-  const pick = () => {
-    if (Math.random() > 0.5) return "SELECT id FROM notes WHERE id = :id" as const
+  const pick = (byId: boolean) => {
+    if (byId) return "SELECT id FROM notes WHERE id = :id" as const
     return "SELECT id FROM notes WHERE title = :title" as const
   }
   // @ts-expect-error a query is one literal string, not a union
-  sql(pick())
+  sql(pick(true))
   // @ts-expect-error id is a number
   void deleteNote({ id: "1" })
 })
 
-test("migrations apply once and statements run with their parameters", async () => {
-  const result = await run(
+test("migrations apply once and statements run with their parameters", () =>
+  run(
     Effect.gen(function* () {
       yield* migrate(migrations)
       yield* migrate(migrations)
@@ -116,24 +116,23 @@ test("migrations apply once and statements run with their parameters", async () 
       yield* deleteNote({ id: 2 })
       const [quoted] = yield* sql(`INSERT INTO notes (title, body) VALUES ('time:zone', :body) RETURNING id, title;`)({ body: null })
       yield* deleteNote({ id: quoted?.id ?? 0 })
-      return { quoted: quoted?.title, first, finished, open: yield* selectOpen({ done: 1, from: 0, limit: 10 }), count: yield* countNotes() }
+      const open = yield* selectOpen({ done: 1, from: 0, limit: 10 })
+      const count = yield* countNotes()
+      expect({ quoted: quoted?.title, first, finished, open, count }).toEqual({
+        quoted: "time:zone",
+        first: { id: 1, title: "milk", body: null },
+        finished: [{ id: 1, title: "milk", body: "oat", done: 1, created_at: 0 }],
+        open: [{ id: 1, name: "milk" }],
+        count: [{ total: 1 }],
+      })
     })
-  )
-  expect(result).toEqual({
-    quoted: "time:zone",
-    first: { id: 1, title: "milk", body: null },
-    finished: [{ id: 1, title: "milk", body: "oat", done: 1, created_at: 0 }],
-    open: [{ id: 1, name: "milk" }],
-    count: [{ total: 1 }],
-  })
-})
+  ))
 
-test("an applied migration that was edited is refused", async () => {
-  const exit = await run(
+test("an applied migration that was edited is refused", () =>
+  run(
     Effect.gen(function* () {
       yield* migrate([`CREATE TABLE a (id INTEGER PRIMARY KEY)`])
-      return yield* migrate([`CREATE TABLE a (id INTEGER PRIMARY KEY, name TEXT)`]).pipe(Effect.flip)
+      const error = yield* migrate([`CREATE TABLE a (id INTEGER PRIMARY KEY, name TEXT)`]).pipe(Effect.flip)
+      expect(error.reason).toBe("edited")
     })
-  )
-  expect(exit.reason).toBe("edited")
-})
+  ))

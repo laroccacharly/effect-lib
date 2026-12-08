@@ -1,4 +1,4 @@
-import { type Brand, Config, Effect, Option, Redacted, Schema } from "effect"
+import { type Brand, Config, Effect, Option, Redacted, Schema, String as Str } from "effect"
 import { CredentialsError, Keyring } from "./keyring.ts"
 
 // A secret's value, branded with its name so a client can ask for exactly the key it needs.
@@ -50,7 +50,7 @@ export interface Secret<Name extends string, A = string, Optional extends boolea
 
 const present = (text: Option.Option<string>) =>
   text.pipe(
-    Option.map((value) => value.trim()),
+    Option.map(Str.trim),
     Option.filter((value) => value !== "")
   )
 
@@ -76,12 +76,13 @@ export const secret = <const Name extends string, A = string, const Optional ext
       return Option.some<Found>({ source: "env", text: Redacted.make(env.value, { label: name }) })
     }
     const keyring = yield* Keyring
-    const stored = present(yield* keyring.get(name))
+    const entry = yield* keyring.get(name)
+    const stored = present(entry)
     return Option.map(stored, (text): Found => ({ source: "keyring", text: Redacted.make(text, { label: name }) }))
   })
 
   const invalid = (source: string) => (error: Schema.SchemaError) =>
-    new CredentialsError({ name, reason: "invalid", message: `${label} (${name}) from the ${source} is invalid: ${error.message}` })
+    new CredentialsError({ secret: name, reason: "invalid", message: `${label} (${name}) from the ${source} is invalid: ${error.message}` })
 
   const resolveOption = Effect.gen(function* () {
     const found = yield* lookup
@@ -96,7 +97,7 @@ export const secret = <const Name extends string, A = string, const Optional ext
     Effect.flatMap(
       Option.match({
         onNone: () =>
-          Effect.fail(new CredentialsError({ name, reason: "missing", message: `${label} is not set: export ${name} or store it with the login command` })),
+          Effect.fail(new CredentialsError({ secret: name, reason: "missing", message: `${label} is not set: export ${name} or store it with the login command` })),
         onSome: Effect.succeed,
       })
     )
@@ -111,13 +112,13 @@ export const secret = <const Name extends string, A = string, const Optional ext
   const resolve = pickResolve() as Secret<Name, A, Optional>["resolve"]
 
   const validate = (text: string) =>
-    decode(text.trim()).pipe(
+    decode(Str.trim(text)).pipe(
       Effect.asVoid,
       Effect.mapError((error) => error.message)
     )
 
   const save = Effect.fn("credentials.save")(function* (text: string): Effect.fn.Return<void, CredentialsError, Keyring> {
-    const trimmed = text.trim()
+    const trimmed = Str.trim(text)
     yield* decode(trimmed).pipe(Effect.mapError(invalid("input")))
     const keyring = yield* Keyring
     yield* keyring.set(name, trimmed)

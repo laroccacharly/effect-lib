@@ -1,8 +1,6 @@
 import { Database } from "bun:sqlite"
-import { chmodSync, existsSync, mkdirSync } from "node:fs"
-import { dirname } from "node:path"
 import { Effect, Option, Predicate, Schema } from "effect"
-import { REGISTRY_BUSY_TIMEOUT_MS, REGISTRY_DIRECTORY_MODE, REGISTRY_FILE_MODE } from "./constants.ts"
+import { REGISTRY_BUSY_TIMEOUT_MS } from "./constants.ts"
 import { RegistryError } from "./errors.ts"
 import { RegistryEvent, ServiceEntry } from "./schema.ts"
 
@@ -31,20 +29,10 @@ const EVENT_COLUMNS = "id, name, instance_id AS instanceId, kind, detail, at"
 const decodeServices = Schema.decodeUnknownSync(Schema.Array(ServiceEntry))
 const decodeEvents = Schema.decodeUnknownSync(Schema.Array(RegistryEvent))
 
-// Directories it creates are the user's alone.
-const ensurePrivateDirectory = (dir: string): void => {
-  const existed = existsSync(dir)
-  mkdirSync(dir, { recursive: true, mode: REGISTRY_DIRECTORY_MODE })
-  if (!existed) {
-    chmodSync(dir, REGISTRY_DIRECTORY_MODE)
-  }
-}
-
+// The registry's directory exists by now: the registry creates it, private, before opening it.
 const open = (path: string): Database => {
-  ensurePrivateDirectory(dirname(path))
   const db = new Database(path, { create: true })
   try {
-    chmodSync(path, REGISTRY_FILE_MODE)
     db.run("PRAGMA journal_mode = WAL")
     db.run(`PRAGMA busy_timeout = ${REGISTRY_BUSY_TIMEOUT_MS}`)
     db.run(SCHEMA_SQL)

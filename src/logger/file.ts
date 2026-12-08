@@ -1,6 +1,6 @@
-import { join } from "node:path"
 import { type Duration, Effect, FileSystem, Logger } from "effect"
-import { stateHome } from "../shared/xdg.ts"
+import { parentDirectory } from "../shared/paths.ts"
+import { logFilePath } from "./paths.ts"
 
 export interface FileLogOptions {
   // Names the log file `<name>.log`, and its default directory.
@@ -14,7 +14,7 @@ export interface FileLogOptions {
 }
 
 // The file `layer` appends to.
-export const path = (options: FileLogOptions) => join(options.directory ?? join(stateHome(), options.name), `${options.name}.log`)
+export const path = (options: FileLogOptions) => logFilePath(options.name, options.directory)
 
 // Appends every `Effect.log*` to `path(options)` as JSON lines, in a private directory and file.
 export const layer = (options: FileLogOptions) =>
@@ -23,7 +23,7 @@ export const layer = (options: FileLogOptions) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem
         const file = path(options)
-        yield* fs.makeDirectory(join(file, ".."), { recursive: true, mode: 0o700 })
+        yield* fs.makeDirectory(parentDirectory(file), { recursive: true, mode: 0o700 })
         return yield* Logger.toFile(Logger.formatJson, file, { mode: 0o600, batchWindow: options.batchWindow })
       }),
     ],

@@ -1,4 +1,4 @@
-import { Effect, Option, Schema } from "effect"
+import { Effect, Option, Schema, String as Str } from "effect"
 import { HttpClient, HttpClientRequest, type HttpClientResponse } from "effect/http"
 import { type CredentialsError, Keyring } from "../credentials/keyring.ts"
 
@@ -8,7 +8,7 @@ export const isOk = (response: HttpClientResponse.HttpClientResponse) => respons
 
 // The `{ "error": { "message" } }` OpenAI and OpenRouter send; the start of the body otherwise.
 export const errorMessage = (body: string) =>
-  Schema.decodeOption(ErrorBody)(body).pipe(Option.match({ onNone: () => body.slice(0, 500), onSome: ({ error }) => error.message }))
+  Schema.decodeOption(ErrorBody)(body).pipe(Option.match({ onNone: () => Str.takeLeft(body, 500), onSome: ({ error }) => error.message }))
 
 /**
  * An HttpClient sending to `origin`, and `resolve`, which reads a secret from the keyring captured here. Read it on every

@@ -11,7 +11,7 @@ export const ORIGIN = "https://pulse.laroccadev.com"
 // Shared with the pulse CLI, so `pulse login` is enough.
 export const ApiKey = secret("PULSE_API_KEY", { label: "Pulse API key" })
 
-export class PulseError extends Schema.TaggedError<PulseError>()("PulseError", {
+export class PulseError extends Schema.TaggedError<PulseError, { readonly brand: unique symbol }>()("PulseError", {
   message: Schema.String,
 }) {}
 
@@ -26,7 +26,7 @@ export class PulseClient extends Context.Service<
     // Checks in `host`, this machine's hostname by default. Succeeds when the server answers 2xx.
     readonly ping: (host?: string) => Effect.Effect<void, PulseError | CredentialsError>
   }
->()("effect-lib/pulse/PulseClient") {}
+>()("effect-lib/pulse/client/PulseClient") {}
 
 export const make = Effect.fn("pulse.make")(function* (
   options: PulseClientOptions = {}

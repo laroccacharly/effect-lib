@@ -2,7 +2,7 @@ import { Context, Effect, Layer, Option } from "effect"
 import { publicUrl, serveOnFreePort, unserveIfOurs } from "./tailscale.ts"
 
 // The URL a server is published at on the tailnet; none when it is not published.
-export class Publication extends Context.Service<Publication, { readonly url: Option.Option<string> }>()("effect-lib/tailscale/Publication") {
+export class Publication extends Context.Service<Publication, { readonly url: Option.Option<string> }>()("effect-lib/tailscale/publication") {
   static readonly none = Layer.succeed(Publication, { url: Option.none() })
 
   // For servers started by hand, not as a service: published on a free HTTPS port while the layer lives, so the URL can

@@ -11,4 +11,6 @@ import { layer as registryLayer } from "./portless/registry.ts"
 
 const elib = Command.make("elib").pipe(Command.withSubcommands([keyringCommand, portlessCommand]))
 
-Command.run(elib, { version: packageJson.version }).pipe(Effect.provide(Layer.mergeAll(BunServices.layer, layer(defaultKeyring()), registryLayer())), BunRuntime.runMain)
+const services = Layer.mergeAll(layer(defaultKeyring()), registryLayer()).pipe(Layer.provideMerge(BunServices.layer))
+
+Command.run(elib, { version: packageJson.version }).pipe(Effect.provide(services), BunRuntime.runMain)

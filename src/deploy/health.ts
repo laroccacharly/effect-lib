@@ -42,10 +42,12 @@ export const waitForHealth = Effect.fnUntraced(function* waitForHealth(url: stri
     Effect.repeat({ until: isDeployed, schedule: Schedule.spaced("250 millis") }),
     Effect.timeoutOption("10 seconds"),
     // Through Cloudflare DNS: a just-created domain resolves at once, whatever the machine resolver cached.
+    // oxlint-disable-next-line effecttsgo/strict-effect-provide -- this step alone swaps the HttpClient for one that skips the machine's resolver
     Effect.provide(CloudflareDns.layer())
   )
   if (Option.isNone(answered)) {
-    return yield* new DeployError({ message: describeAnswer(healthUrl, version, yield* Ref.get(lastAnswer)) })
+    const last = yield* Ref.get(lastAnswer)
+    return yield* new DeployError({ message: describeAnswer(healthUrl, version, last) })
   }
   return healthUrl
 })

@@ -1,16 +1,16 @@
-import { afterAll, expect, test } from "bun:test"
-import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
-import { Effect, Layer, Option } from "effect"
+import { expect, test } from "bun:test"
+import { Effect, FileSystem, Layer, Option, Path } from "effect"
 import { defaultKeyring, memoryKeyring, vaultKeyring } from "../src/credentials/index.ts"
 import { VaultAnswer, vaultServer } from "../src/credentials/vault/index.ts"
+import { runTest } from "./harness.ts"
 
-const directory = mkdtempSync(join(tmpdir(), "vault-test-"))
-afterAll(() => rmSync(directory, { recursive: true, force: true }))
-
-let sockets = 0
-const freshSocket = () => join(directory, `vault-${++sockets}.sock`)
+// A socket path no vault has used yet.
+const freshSocket = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* Path.Path
+  const directory = yield* fs.makeTempDirectoryScoped({ prefix: "vault-test-" })
+  return path.join(directory, "vault.sock")
+})
 
 // A vault holding VAULT_KEY, and LOCKED_KEY behind its lock.
 const lookup = (name: string) => {
@@ -24,59 +24,94 @@ const lookup = (name: string) => {
 }
 
 // Runs `effect` while a vault serves on `socket`.
-const withVault = <A, E>(socket: string, effect: Effect.Effect<A, E>) => Effect.runPromise(Effect.scoped(Layer.build(vaultServer(lookup, { socket })).pipe(Effect.andThen(effect))))
+const withVault = <A, E, R>(socket: string, effect: Effect.Effect<A, E, R>) =>
+  Layer.build(vaultServer(lookup, { socket })).pipe(Effect.andThen(effect), Effect.scoped)
 
-test("reads what the vault holds and falls back for the rest; writes only to the fallback, never for what the vault holds", async () => {
-  const socket = freshSocket()
-  const fallback = memoryKeyring({ VAULT_KEY: "stale", OTHER_KEY: "from-fallback" })
-  const keyring = defaultKeyring({ socket, fallback })
-  const [vault, other, absent] = await withVault(socket, Effect.all([keyring.get("VAULT_KEY"), keyring.get("OTHER_KEY"), keyring.get("ABSENT_KEY")]))
-  expect(vault).toEqual(Option.some("from-vault"))
-  expect(other).toEqual(Option.some("from-fallback"))
-  expect(absent).toEqual(Option.none())
+test("reads what the vault holds and falls back for the rest; writes only to the fallback, never for what the vault holds", () =>
+  runTest(
+    Effect.gen(function* () {
+      const socket = yield* freshSocket
+      const fallback = memoryKeyring({ VAULT_KEY: "stale", OTHER_KEY: "from-fallback" })
+      const keyring = defaultKeyring({ socket, fallback })
+      const [vault, other, absent] = yield* withVault(socket, Effect.all([keyring.get("VAULT_KEY"), keyring.get("OTHER_KEY"), keyring.get("ABSENT_KEY")]))
+      expect(vault).toEqual(Option.some("from-vault"))
+      expect(other).toEqual(Option.some("from-fallback"))
+      expect(absent).toEqual(Option.none())
 
-  await withVault(socket, keyring.set("OTHER_KEY", "written"))
-  expect(await Effect.runPromise(fallback.get("OTHER_KEY"))).toEqual(Option.some("written"))
-  for (const name of ["VAULT_KEY", "LOCKED_KEY"]) {
-    expect((await withVault(socket, Effect.flip(keyring.set(name, "hidden")))).message).toContain("is in the vault")
-    expect((await withVault(socket, Effect.flip(keyring.remove(name)))).message).toContain("is in the vault")
-  }
-  expect(await Effect.runPromise(fallback.get("VAULT_KEY"))).toEqual(Option.some("stale"))
-})
+      yield* withVault(socket, keyring.set("OTHER_KEY", "written"))
+      const written = yield* fallback.get("OTHER_KEY")
+      expect(written).toEqual(Option.some("written"))
+      for (const name of ["VAULT_KEY", "LOCKED_KEY"]) {
+        const set = yield* withVault(socket, Effect.flip(keyring.set(name, "hidden")))
+        expect(set.message).toContain("is in the vault")
+        const removed = yield* withVault(socket, Effect.flip(keyring.remove(name)))
+        expect(removed.message).toContain("is in the vault")
+      }
+      const kept = yield* fallback.get("VAULT_KEY")
+      expect(kept).toEqual(Option.some("stale"))
+    })
+  ))
 
-test("a secret in the locked vault fails as locked instead of reading the fallback's copy", async () => {
-  const socket = freshSocket()
-  const keyring = defaultKeyring({ socket, fallback: memoryKeyring({ LOCKED_KEY: "stale" }) })
-  const error = await withVault(socket, Effect.flip(keyring.get("LOCKED_KEY")))
-  expect(error.reason).toBe("locked")
-  expect(error.message).toContain("unlock it with Face ID")
-})
+test("a secret in the locked vault fails as locked instead of reading the fallback's copy", () =>
+  runTest(
+    Effect.gen(function* () {
+      const socket = yield* freshSocket
+      const keyring = defaultKeyring({ socket, fallback: memoryKeyring({ LOCKED_KEY: "stale" }) })
+      const error = yield* withVault(socket, Effect.flip(keyring.get("LOCKED_KEY")))
+      expect(error.reason).toBe("locked")
+      expect(error.message).toContain("unlock it with Face ID")
+    })
+  ))
 
-test("with no vault running, everything comes from the fallback", async () => {
-  const keyring = defaultKeyring({ socket: freshSocket(), fallback: memoryKeyring({ VAULT_KEY: "from-fallback" }) })
-  expect(await Effect.runPromise(keyring.get("VAULT_KEY"))).toEqual(Option.some("from-fallback"))
-})
+test("with no vault running, everything comes from the fallback", () =>
+  runTest(
+    Effect.gen(function* () {
+      const socket = yield* freshSocket
+      const keyring = defaultKeyring({ socket, fallback: memoryKeyring({ VAULT_KEY: "from-fallback" }) })
+      const value = yield* keyring.get("VAULT_KEY")
+      expect(value).toEqual(Option.some("from-fallback"))
+    })
+  ))
 
-test("vaultKeyring reads only the vault, fails without one, and never writes", async () => {
-  const socket = freshSocket()
-  const keyring = vaultKeyring({ socket })
-  expect(await withVault(socket, keyring.get("VAULT_KEY"))).toEqual(Option.some("from-vault"))
-  expect(await withVault(socket, keyring.get("ABSENT_KEY"))).toEqual(Option.none())
-  expect((await Effect.runPromise(Effect.flip(keyring.get("VAULT_KEY")))).message).toContain("no vault is running")
-  expect((await Effect.runPromise(Effect.flip(keyring.set("VAULT_KEY", "x")))).message).toContain("read-only")
-})
+test("vaultKeyring reads only the vault, fails without one, and never writes", () =>
+  runTest(
+    Effect.gen(function* () {
+      const socket = yield* freshSocket
+      const keyring = vaultKeyring({ socket })
+      const held = yield* withVault(socket, keyring.get("VAULT_KEY"))
+      expect(held).toEqual(Option.some("from-vault"))
+      const absent = yield* withVault(socket, keyring.get("ABSENT_KEY"))
+      expect(absent).toEqual(Option.none())
+      const noVault = yield* Effect.flip(keyring.get("VAULT_KEY"))
+      expect(noVault.message).toContain("no vault is running")
+      const write = yield* Effect.flip(keyring.set("VAULT_KEY", "x"))
+      expect(write.message).toContain("read-only")
+    })
+  ))
 
-test("a second vault on a live socket fails, and a left-over socket file is replaced", async () => {
-  const socket = freshSocket()
-  const second = Effect.scoped(Layer.build(vaultServer(lookup, { socket })))
-  expect(await withVault(socket, Effect.flip(second))).toMatchObject({ _tag: "SocketServerError" })
+test("a second vault on a live socket fails, and a left-over socket file is replaced", () =>
+  runTest(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const socket = yield* freshSocket
+      const second = Layer.build(vaultServer(lookup, { socket })).pipe(Effect.scoped)
+      const error = yield* withVault(socket, Effect.flip(second))
+      expect(error).toMatchObject({ _tag: "SocketServerError" })
 
-  writeFileSync(socket, "")
-  expect(await withVault(socket, vaultKeyring({ socket }).get("VAULT_KEY"))).toEqual(Option.some("from-vault"))
-})
+      yield* fs.writeFileString(socket, "")
+      const held = yield* withVault(socket, vaultKeyring({ socket }).get("VAULT_KEY"))
+      expect(held).toEqual(Option.some("from-vault"))
+    })
+  ))
 
-test("the socket only lets its user connect, and is gone once the vault stops", async () => {
-  const socket = freshSocket()
-  expect(await withVault(socket, Effect.sync(() => statSync(socket).mode & 0o777))).toBe(0o600)
-  expect(existsSync(socket)).toBe(false)
-})
+test("the socket only lets its user connect, and is gone once the vault stops", () =>
+  runTest(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const socket = yield* freshSocket
+      const info = yield* withVault(socket, fs.stat(socket))
+      expect(info.mode & 0o777).toBe(0o600)
+      const kept = yield* fs.exists(socket)
+      expect(kept).toBe(false)
+    })
+  ))

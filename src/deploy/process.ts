@@ -1,8 +1,8 @@
-import { Effect, Option, type Redacted, Schema } from "effect"
+import { Array as Arr, Effect, Option, Record as Rec, type Redacted, Schema, String as Str } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 
 /** A deploy step that failed, said in one line. */
-export class DeployError extends Schema.TaggedError<DeployError>()("DeployError", { message: Schema.String }) {}
+export class DeployError extends Schema.TaggedError<DeployError, { readonly brand: unique symbol }>()("DeployError", { message: Schema.String }) {}
 
 /** A command and its arguments, like `["bun", "run", "build"]`. */
 export type CommandLine = readonly [string, ...ReadonlyArray<string>]
@@ -18,15 +18,15 @@ export const runInTerminal: (commandLine: CommandLine, env: Environment) => Effe
     const child = ChildProcess.make(command, args, { env, stdin: "inherit", stdout: "inherit", stderr: "inherit" })
     const exitCode = yield* spawner.exitCode(child).pipe(Effect.mapError((error) => new DeployError({ message: `could not run ${command}: ${error.message}` })))
     if (exitCode !== ChildProcessSpawner.ExitCode(0)) {
-      return yield* new DeployError({ message: `${commandLine.join(" ")} exited with ${exitCode}` })
+      return yield* new DeployError({ message: `${Arr.join(commandLine, " ")} exited with ${exitCode}` })
     }
   }
 )
 
 /** The variables of `record` that hold a value. */
 export const definedVariables = (record: Partial<Readonly<Record<string, string>>>): ReadonlyArray<readonly [string, string]> =>
-  Object.entries(record).flatMap(([name, value]) => Option.toArray(Option.map(Option.fromUndefinedOr(value), (text) => [name, text] as const)))
+  Arr.getSomes(Arr.map(Rec.toEntries(record), ([name, value]) => Option.map(Option.fromUndefinedOr(value), (text) => [name, text] as const)))
 
 /** Alchemy must not discover ambient Cloudflare credentials ahead of explicitly bound ones. */
 export const shellEnvironment = (): Readonly<Record<string, string>> =>
-  Object.fromEntries(definedVariables(process.env).filter(([name]) => !name.startsWith("CLOUDFLARE_")))
+  Rec.fromEntries(Arr.filter(definedVariables(process.env), ([name]) => !Str.startsWith("CLOUDFLARE_")(name)))

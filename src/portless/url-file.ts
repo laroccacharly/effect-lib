@@ -1,47 +1,57 @@
-import { chmodSync, existsSync, mkdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs"
-import { dirname } from "node:path"
-import { Effect } from "effect"
+import { Effect, FileSystem, Option } from "effect"
 import { URL_DIRECTORY_MODE, URL_FILE_MODE } from "./constants.ts"
 import { UrlFileError } from "./errors.ts"
+import { parentDirectory } from "./paths.ts"
 
-const inodeOf = (path: string): number | null => statSync(path, { throwIfNoEntry: false })?.ino ?? null
+// The file's inode, none when it does not exist; tells a file this process wrote from a replacement's.
+const inodeOf = (fs: FileSystem.FileSystem, path: string) =>
+  fs.stat(path).pipe(
+    Effect.map((info) => info.ino),
+    Effect.orElseSucceed(() => Option.none<bigint>())
+  )
 
-const ensureDirectory = (dir: string): void => {
-  const existed = existsSync(dir)
-  mkdirSync(dir, { recursive: true, mode: URL_DIRECTORY_MODE })
-  if (!existed) {
-    chmodSync(dir, URL_DIRECTORY_MODE)
+// Directories it creates are the user's alone.
+const ensureDirectory = Effect.fnUntraced(function* (fs: FileSystem.FileSystem, dir: string) {
+  const existed = yield* fs.exists(dir)
+  if (existed) {
+    return
   }
-}
+  yield* fs.makeDirectory(dir, { recursive: true, mode: URL_DIRECTORY_MODE })
+  yield* fs.chmod(dir, URL_DIRECTORY_MODE)
+})
 
 // Temp file and rename, so a watcher never reads a half-written URL; returns the inode for the cleanup check.
-const writeAtomically = (path: string, url: string): number => {
-  ensureDirectory(dirname(path))
+export const writeUrlFile = Effect.fn("portless.writeUrlFile")(function* (
+  path: string,
+  url: string
+): Effect.fn.Return<Option.Option<bigint>, UrlFileError, FileSystem.FileSystem> {
+  const fs = yield* FileSystem.FileSystem
   const temporary = `${path}.${process.pid}.tmp`
-  try {
-    writeFileSync(temporary, `${url}\n`, { mode: URL_FILE_MODE })
-    chmodSync(temporary, URL_FILE_MODE)
-    const { ino } = statSync(temporary)
-    renameSync(temporary, path)
-    return ino
-  } catch (cause) {
-    rmSync(temporary, { force: true })
-    throw cause
+  const failed = (cause: { readonly message: string }) => new UrlFileError({ path, cause: cause.message })
+  return yield* Effect.gen(function* () {
+    yield* ensureDirectory(fs, parentDirectory(path))
+    yield* fs.writeFileString(temporary, `${url}\n`, { mode: URL_FILE_MODE })
+    yield* fs.chmod(temporary, URL_FILE_MODE)
+    const inode = yield* inodeOf(fs, temporary)
+    yield* fs.rename(temporary, path)
+    return inode
+  }).pipe(
+    Effect.tapError(() => fs.remove(temporary, { force: true }).pipe(Effect.ignore)),
+    Effect.mapError(failed)
+  )
+})
+
+// Removes the file only while it is still the one with `inode`, so a replacement's file survives.
+export const removeUrlFileIfSameInode = Effect.fn("portless.removeUrlFileIfSameInode")(function* (
+  path: string,
+  inode: Option.Option<bigint>
+): Effect.fn.Return<void, never, FileSystem.FileSystem> {
+  const fs = yield* FileSystem.FileSystem
+  const current = yield* inodeOf(fs, path)
+  if (Option.isSome(current) && Option.isSome(inode) && current.value === inode.value) {
+    yield* fs.remove(path, { force: true }).pipe(Effect.ignore)
   }
-}
+})
 
-export const writeUrlFile = (path: string, url: string): Effect.Effect<number, UrlFileError> =>
-  Effect.try({
-    try: () => writeAtomically(path, url),
-    catch: (cause) => new UrlFileError({ path, cause: String(cause) }),
-  })
-
-export const removeUrlFileIfSameInode = (path: string, inode: number): void => {
-  if (inodeOf(path) === inode) {
-    rmSync(path, { force: true })
-  }
-}
-
-export const removeUrlFile = (path: string): void => {
-  rmSync(path, { force: true })
-}
+export const removeUrlFile = (path: string): Effect.Effect<void, never, FileSystem.FileSystem> =>
+  FileSystem.FileSystem.use((fs) => fs.remove(path, { force: true }).pipe(Effect.ignore))

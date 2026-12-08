@@ -1,4 +1,4 @@
-import { Effect } from "effect"
+import { Array as Arr, Effect } from "effect"
 import { maxQrBytes, qrMatrix } from "./qr-matrix.ts"
 import { TailscaleError } from "./tailscale.ts"
 
@@ -14,10 +14,8 @@ const halfBlock = (upper: boolean, lower: boolean): string => " ▄▀█"[Numbe
 const render = (modules: ReadonlyArray<ReadonlyArray<boolean>>): string => {
   const size = modules.length + 2 * quietZone
   const isDark = (x: number, y: number) => modules[y - quietZone]?.[x - quietZone] === true
-  const rows = Array.from({ length: Math.ceil(size / 2) }, (_, row) =>
-    Array.from({ length: size }, (_, x) => halfBlock(isDark(x, 2 * row), isDark(x, 2 * row + 1))).join(""),
-  )
-  return rows.map((row) => `${blackOnWhite}${row}\x1b[0m`).join("\n")
+  const rows = Arr.makeBy(Math.ceil(size / 2), (row) => Arr.join(Arr.makeBy(size, (x) => halfBlock(isDark(x, 2 * row), isDark(x, 2 * row + 1))), ""))
+  return Arr.join(Arr.map(rows, (row) => `${blackOnWhite}${row}\x1b[0m`), "\n")
 }
 
 // `text` as a QR code drawn with block characters, to scan the URL from a phone.

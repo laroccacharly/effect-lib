@@ -1,6 +1,6 @@
 {
   "name": "effect-lib",
-  "version": "0.50.0",
+  "version": "0.51.0",
   "private": true,
   "type": "module",
   "description": "Small Effect building blocks, one subpath export each",
@@ -18,6 +18,9 @@
     "./omarchy-plugin": "./src/omarchy-plugin/index.ts",
     "./openai-image": "./src/openai-image/index.ts",
     "./portless": "./src/portless/index.ts",
+    "./portless/client": "./src/portless/client.ts",
+    "./portless/testing": "./src/portless/testing.ts",
+    "./portless/url": "./src/portless/url.ts",
     "./pulse": "./src/pulse/index.ts",
     "./push": "./src/push/index.ts",
     "./systemd": "./src/systemd/index.ts",

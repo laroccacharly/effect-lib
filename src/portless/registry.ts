@@ -1,11 +1,10 @@
 import type { Database } from "bun:sqlite"
-import { existsSync } from "node:fs"
-import { Array as Arr, Clock, Context, Effect, Layer, Option, type Scope } from "effect"
+import { Array as Arr, Clock, Context, Effect, FileSystem, Layer, Option, type Scope, String as Str } from "effect"
 import { SecureRandom } from "effect/crypto"
-import { DEFAULT_EVENTS_LIMIT, EVENT_KIND_STALE, EVENT_KIND_STARTED, EVENT_KIND_STOPPED } from "./constants.ts"
+import { DEFAULT_EVENTS_LIMIT, EVENT_KIND_STALE, EVENT_KIND_STARTED, EVENT_KIND_STOPPED, REGISTRY_DIRECTORY_MODE, REGISTRY_FILE_MODE } from "./constants.ts"
 import { deleteService, insertEvent, isPidAlive, selectEvents, selectService, selectServices, upsertService, withDatabase } from "./database.ts"
-import type { RegistryError, UrlFileError } from "./errors.ts"
-import { registryPath, urlPath } from "./paths.ts"
+import { RegistryError, type UrlFileError } from "./errors.ts"
+import { parentDirectory, registryPath, urlPath } from "./paths.ts"
 import type { RegistryEvent, ServiceEntry } from "./schema.ts"
 import { removeUrlFile, removeUrlFileIfSameInode, writeUrlFile } from "./url-file.ts"
 
@@ -40,10 +39,10 @@ export interface RegistryOptions {
 
 interface Registration {
   readonly entry: ServiceEntry
-  readonly inode: number
+  readonly inode: Option.Option<bigint>
 }
 
-const withoutTrailingSlash = (url: string) => url.replace(/\/+$/u, "")
+const withoutTrailingSlash = (url: string) => Str.replace(/\/+$/u, "")(url)
 
 const eventOf = (entry: ServiceEntry, kind: string, detail: string, at: number): Omit<RegistryEvent, "id"> => ({
   name: entry.name,
@@ -75,35 +74,62 @@ const pruned = (db: Database, entry: ServiceEntry, at: number): boolean =>
     return true
   })()
 
-export const make = (options: RegistryOptions = {}): Registry["Service"] => {
+interface Liveness {
+  readonly live: ReadonlyArray<ServiceEntry>
+  // Rows this read removed, whose URL files go too.
+  readonly pruned: ReadonlyArray<ServiceEntry>
+}
+
+export const make = (fs: FileSystem.FileSystem, options: RegistryOptions = {}): Registry["Service"] => {
   const path = registryPath(options.stateHome)
   const urlFile = (name: string) => urlPath(name, options.runtimeDir)
+  const failed = (cause: { readonly message: string }) => new RegistryError({ path, cause: cause.message })
+
+  // Directories it creates are the user's alone, and so is the database.
+  const ensureDirectory = Effect.gen(function* () {
+    const dir = parentDirectory(path)
+    const existed = yield* fs.exists(dir)
+    if (!existed) {
+      yield* fs.makeDirectory(dir, { recursive: true, mode: REGISTRY_DIRECTORY_MODE })
+      yield* fs.chmod(dir, REGISTRY_DIRECTORY_MODE)
+    }
+  }).pipe(Effect.mapError(failed))
+
+  const write = <A>(run: (db: Database) => A): Effect.Effect<A, RegistryError> =>
+    ensureDirectory.pipe(
+      Effect.andThen(withDatabase(path, run)),
+      Effect.tap(() => fs.chmod(path, REGISTRY_FILE_MODE).pipe(Effect.mapError(failed)))
+    )
 
   // Reading never creates the registry: a missing one has no services and no events.
   const read = Effect.fn("Registry.read")(function* <A>(empty: A, run: (db: Database) => A): Effect.fn.Return<A, RegistryError> {
-    if (!existsSync(path)) {
+    const exists = yield* fs.exists(path).pipe(Effect.mapError(failed))
+    if (!exists) {
       return empty
     }
     return yield* withDatabase(path, run)
   })
 
-  // A crashed process leaves its row and file behind; the next reader removes both.
-  const keepLive = (db: Database, entries: ReadonlyArray<ServiceEntry>, now: number): ReadonlyArray<ServiceEntry> =>
-    Arr.filter(entries, (entry) => {
-      if (isPidAlive(entry.pid)) {
-        return true
-      }
-      if (pruned(db, entry, now)) {
-        removeUrlFile(urlFile(entry.name))
-      }
-      return false
-    })
+  // A crashed process leaves its row behind; the reader that notices removes it.
+  const sortByLiveness = (db: Database, entries: ReadonlyArray<ServiceEntry>, now: number): Liveness => {
+    const live = Arr.filter(entries, (entry) => isPidAlive(entry.pid))
+    const dead = Arr.filter(entries, (entry) => !isPidAlive(entry.pid))
+    return { live, pruned: Arr.filter(dead, (entry) => pruned(db, entry, now)) }
+  }
+
+  // The live entries among what `select` reads; the dead ones lose their row and their URL file.
+  const keepLive = Effect.fnUntraced(function* (select: (db: Database) => ReadonlyArray<ServiceEntry>) {
+    const now = yield* Clock.currentTimeMillis
+    const liveness = yield* read<Liveness>({ live: [], pruned: [] }, (db) => sortByLiveness(db, select(db), now))
+    yield* Effect.forEach(liveness.pruned, (entry) => removeUrlFile(urlFile(entry.name)).pipe(Effect.provideService(FileSystem.FileSystem, fs)))
+    return liveness.live
+  })
 
   const acquire = Effect.fn("Registry.acquire")(function* (name: string, url: string): Effect.fn.Return<Registration, RegistryError | UrlFileError> {
     const startedAt = yield* Clock.currentTimeMillis
     const entry: ServiceEntry = { name, instanceId: SecureRandom.uuidV4Unsafe(), url: withoutTrailingSlash(url), pid: process.pid, startedAt }
-    yield* withDatabase(path, (db) => started(db, entry))
-    const inode = yield* writeUrlFile(urlFile(name), entry.url)
+    yield* write((db) => started(db, entry))
+    const inode = yield* writeUrlFile(urlFile(name), entry.url).pipe(Effect.provideService(FileSystem.FileSystem, fs))
     return { entry, inode }
   })
 
@@ -111,28 +137,24 @@ export const make = (options: RegistryOptions = {}): Registry["Service"] => {
   const release = Effect.fn("Registry.release")(function* ({ entry, inode }: Registration): Effect.fn.Return<void> {
     const at = yield* Clock.currentTimeMillis
     yield* withDatabase(path, (db) => stopped(db, entry, at)).pipe(Effect.ignore)
-    yield* Effect.sync(() => removeUrlFileIfSameInode(urlFile(entry.name), inode))
+    yield* removeUrlFileIfSameInode(urlFile(entry.name), inode).pipe(Effect.provideService(FileSystem.FileSystem, fs))
   })
 
   const register = (name: string, url: string) => Effect.acquireRelease(acquire(name, url), release).pipe(Effect.asVoid)
 
   const lookup = Effect.fn("Registry.lookup")(function* (name: string): Effect.fn.Return<Option.Option<string>, RegistryError> {
-    const now = yield* Clock.currentTimeMillis
-    const live = yield* read([], (db) => keepLive(db, selectService(db, name), now))
+    const live = yield* keepLive((db) => selectService(db, name))
     return Option.map(Arr.head(live), (entry) => entry.url)
   })
 
-  const list = Effect.gen(function* () {
-    const now = yield* Clock.currentTimeMillis
-    return yield* read([], (db) => keepLive(db, selectServices(db), now))
-  }).pipe(Effect.withSpan("Registry.list"))
+  const list = keepLive(selectServices).pipe(Effect.withSpan("Registry.list"))
 
   const events = (filter: EventsFilter = {}) =>
     read([], (db) => selectEvents(db, Option.fromUndefinedOr(filter.name), filter.limit ?? DEFAULT_EVENTS_LIMIT))
 
   const record = Effect.fn("Registry.record")(function* (name: string, kind: string, detail?: string): Effect.fn.Return<void, RegistryError> {
     const at = yield* Clock.currentTimeMillis
-    yield* withDatabase(path, (db) => {
+    yield* write((db) => {
       const instanceId = Option.match(Arr.head(selectService(db, name)), { onNone: () => "", onSome: (entry) => entry.instanceId })
       insertEvent(db, { name, instanceId, kind, detail: Option.fromUndefinedOr(detail), at })
     })
@@ -141,4 +163,9 @@ export const make = (options: RegistryOptions = {}): Registry["Service"] => {
   return Registry.of({ register, lookup, list, events, record })
 }
 
-export const layer = (options: RegistryOptions = {}): Layer.Layer<Registry> => Layer.sync(Registry, () => make(options))
+// Needs a FileSystem, for the URL files and the registry's private directory.
+export const layer = (options: RegistryOptions = {}): Layer.Layer<Registry, never, FileSystem.FileSystem> =>
+  Layer.effect(
+    Registry,
+    FileSystem.FileSystem.use((fs) => Effect.succeed(make(fs, options)))
+  )

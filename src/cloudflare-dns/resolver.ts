@@ -1,4 +1,4 @@
-import { Cache, Duration, Effect, Exit, Option, Schema } from "effect"
+import { Array as Arr, Cache, Duration, Effect, Exit, Option, Schema } from "effect"
 import { type HttpClient, HttpClientResponse } from "effect/http"
 
 const A_RECORD = 1
@@ -8,7 +8,7 @@ type DnsRecord = typeof DnsRecord.Type
 
 const DnsAnswer = Schema.Struct({ Answer: Schema.optional(Schema.Array(DnsRecord)) })
 
-const firstARecord = ({ Answer = [] }: typeof DnsAnswer.Type) => Option.fromUndefinedOr(Answer.find((record) => record.type === A_RECORD))
+const firstARecord = ({ Answer = [] }: typeof DnsAnswer.Type) => Arr.findFirst(Answer, (record) => record.type === A_RECORD)
 
 // None when the resolver has no A record, or no answer within 2 seconds.
 const queryARecord = (http: HttpClient.HttpClient, resolver: string) => (hostname: string) =>

@@ -1,6 +1,8 @@
 // Minimal QR code encoder for short text like a tailnet URL: byte mode, versions 1 to 5 with one error correction block,
 // the strongest error correction level that fits, and the mask with the lowest penalty. Coordinates are `modules[y][x]`.
 
+import { Array as Arr, Option, String as Str } from "effect"
+
 type Level = "L" | "M" | "Q" | "H"
 
 interface Spec {
@@ -29,7 +31,7 @@ const specs: ReadonlyArray<Spec> = [
 // Mode indicator (4 bits), byte count (8 bits) and terminator (4 bits) take two codewords.
 const capacity = (spec: Spec) => spec.dataCodewords - 2
 
-export const maxQrBytes = Math.max(...specs.map(capacity))
+export const maxQrBytes = Math.max(...Arr.map(specs, capacity))
 
 const levelBits: Record<Level, number> = { L: 0b01, M: 0b00, Q: 0b11, H: 0b10 }
 
@@ -60,11 +62,11 @@ const reedSolomonDivisor = (degree: number): Array<number> => {
 
 const errorCorrection = (data: ReadonlyArray<number>, degree: number): Array<number> => {
   const divisor = reedSolomonDivisor(degree)
-  const remainder = divisor.map(() => 0)
+  const remainder = Arr.map(divisor, () => 0)
   for (const byte of data) {
     const factor = byte ^ remainder.shift()!
     remainder.push(0)
-    divisor.forEach((coefficient, i) => (remainder[i]! ^= gfMultiply(coefficient, factor)))
+    Arr.forEach(divisor, (coefficient, i) => (remainder[i]! ^= gfMultiply(coefficient, factor)))
   }
   return remainder
 }
@@ -72,7 +74,7 @@ const errorCorrection = (data: ReadonlyArray<number>, degree: number): Array<num
 // Byte mode (0100), the byte count, the bytes and a terminator (0000), then alternating pad bytes.
 // The 12 bit header shifts everything by half a byte, so the stream is built from nibbles.
 const dataCodewordsFor = (bytes: Uint8Array, spec: Spec): Array<number> => {
-  const nibbles = [0b0100, ...[bytes.length, ...bytes].flatMap((byte) => [byte >>> 4, byte & 0xf]), 0b0000]
+  const nibbles = [0b0100, ...Arr.flatMap([bytes.length, ...bytes], (byte) => [byte >>> 4, byte & 0xf]), 0b0000]
   const codewords = Array.from({ length: nibbles.length / 2 }, (_, i) => (nibbles[2 * i]! << 4) | nibbles[2 * i + 1]!)
   for (let pad = 0xec; codewords.length < spec.dataCodewords; pad ^= 0xec ^ 0x11) {
     codewords.push(pad)
@@ -119,7 +121,7 @@ const range = (from: number, to: number): Array<number> => Array.from({ length: 
 // A square pattern of concentric rings; `isDark` gets the ring's distance from the center.
 const drawRings = (matrix: Matrix, centerX: number, centerY: number, radius: number, isDark: (distance: number) => boolean) => {
   const isInside = (x: number, y: number) => x >= 0 && x < matrix.size && y >= 0 && y < matrix.size
-  const offsets = range(-radius, radius).flatMap((dy) => range(-radius, radius).map((dx) => [dx, dy] as const))
+  const offsets = Arr.flatMap(range(-radius, radius), (dy) => Arr.map(range(-radius, radius), (dx) => [dx, dy] as const))
   for (const [dx, dy] of offsets) {
     if (isInside(centerX + dx, centerY + dy)) {
       matrix.set(centerX + dx, centerY + dy, isDark(Math.max(Math.abs(dx), Math.abs(dy))))
@@ -166,14 +168,14 @@ const drawFormatBits = (matrix: Matrix, bits: number) => {
 // Module positions in placement order: zigzagging up and down two-module columns, right to left,
 // skipping the vertical timing pattern; pairs alternate upward from the bottom and downward from the top.
 const zigzag = (size: number) => {
-  const columnPairs = range(0, (size - 1) / 2 - 1).map((pair) => size - 1 - 2 * pair - Number(pair >= (size - 7) / 2))
+  const columnPairs = Arr.map(range(0, (size - 1) / 2 - 1), (pair) => size - 1 - 2 * pair - Number(pair >= (size - 7) / 2))
   const pairRows = (pairIndex: number) => {
     if (pairIndex % 2 === 0) {
       return range(0, size - 1).reverse()
     }
     return range(0, size - 1)
   }
-  return columnPairs.flatMap((right, pairIndex) => pairRows(pairIndex).flatMap((y) => [[right, y] as const, [right - 1, y] as const]))
+  return Arr.flatMap(columnPairs, (right, pairIndex) => Arr.flatMap(pairRows(pairIndex), (y) => [[right, y] as const, [right - 1, y] as const]))
 }
 
 const codewordBit = (codewords: ReadonlyArray<number>, index: number): boolean =>
@@ -181,8 +183,8 @@ const codewordBit = (codewords: ReadonlyArray<number>, index: number): boolean =
 
 // Fills the non-function modules in zigzag order with the codeword bits, then the remainder bits, all masked.
 const drawCodewords = (matrix: Matrix, codewords: ReadonlyArray<number>, mask: (x: number, y: number) => boolean) => {
-  const dataPositions = zigzag(matrix.size).filter(([x, y]) => !matrix.isFunction[y]![x])
-  dataPositions.forEach(([x, y], index) => (matrix.modules[y]![x] = codewordBit(codewords, index) !== mask(x, y)))
+  const dataPositions = Arr.filter(zigzag(matrix.size), ([x, y]) => matrix.isFunction[y]![x] !== true)
+  Arr.forEach(dataPositions, ([x, y], index) => (matrix.modules[y]![x] = codewordBit(codewords, index) !== mask(x, y)))
 }
 
 const build = (spec: Spec, codewords: ReadonlyArray<number>, mask: number): Matrix => {
@@ -194,7 +196,7 @@ const build = (spec: Spec, codewords: ReadonlyArray<number>, mask: number): Matr
 }
 
 // Every row and every column, as lines of modules.
-const linesOf = (modules: ReadonlyArray<ReadonlyArray<boolean>>) => [...modules, ...modules.map((_, x) => modules.map((row) => row[x]!))]
+const linesOf = (modules: ReadonlyArray<ReadonlyArray<boolean>>) => [...modules, ...Arr.map(modules, (_, x) => Arr.map(modules, (row) => row[x]!))]
 
 // Rule 1: runs of five or more modules of one color.
 const runPenalty = (line: ReadonlyArray<boolean>) => {
@@ -216,33 +218,37 @@ const runPenalty = (line: ReadonlyArray<boolean>) => {
 // Rule 3: patterns like a finder's, dark-light-dark-dark-dark-light-dark, beside four light modules.
 const finderLike = ["10111010000", "00001011101"]
 const finderPenalty = (line: ReadonlyArray<boolean>) => {
-  const text = line.map(Number).join("")
-  return finderLike.reduce((penalty, pattern) => penalty + 40 * (text.split(pattern).length - 1), 0)
+  const text = Arr.join(Arr.map(line, (dark) => String(Number(dark))), "")
+  return Arr.reduce(finderLike, 0, (penalty, pattern) => penalty + 40 * (Str.split(text, pattern).length - 1))
 }
 
 // Rule 2: two-by-two blocks of one color.
 const blockPenalty = (modules: ReadonlyArray<ReadonlyArray<boolean>>) =>
-  range(0, modules.length - 2)
-    .flatMap((y) => range(0, modules.length - 2).map((x) => [x, y] as const))
-    .filter(([x, y]) => modules[y]![x] === modules[y]![x + 1] && modules[y]![x] === modules[y + 1]![x] && modules[y]![x] === modules[y + 1]![x + 1]).length * 3
+  Arr.filter(
+    Arr.flatMap(range(0, modules.length - 2), (y) => Arr.map(range(0, modules.length - 2), (x) => [x, y] as const)),
+    ([x, y]) => modules[y]![x] === modules[y]![x + 1] && modules[y]![x] === modules[y + 1]![x] && modules[y]![x] === modules[y + 1]![x + 1]
+  ).length * 3
 
 // Rule 4: how far the share of dark modules is from half.
 const balancePenalty = (modules: ReadonlyArray<ReadonlyArray<boolean>>) => {
   const total = modules.length ** 2
-  const dark = modules.flat().filter(Boolean).length
+  const dark = Arr.filter(Arr.flatten(modules), Boolean).length
   return (Math.ceil(Math.abs(dark * 20 - total * 10) / total) - 1) * 10
 }
 
 // The QR specification's penalty: the lower, the easier for a scanner.
 const penalty = (modules: ReadonlyArray<ReadonlyArray<boolean>>) =>
-  linesOf(modules).reduce((sum, line) => sum + runPenalty(line) + finderPenalty(line), 0) + blockPenalty(modules) + balancePenalty(modules)
+  Arr.reduce(linesOf(modules), 0, (sum, line) => sum + runPenalty(line) + finderPenalty(line)) + blockPenalty(modules) + balancePenalty(modules)
 
 // The dark modules of a QR code for `bytes`, which must be at most `maxQrBytes` long.
 export const qrMatrix = (bytes: Uint8Array): ReadonlyArray<ReadonlyArray<boolean>> => {
-  const spec = specs.find((candidate) => bytes.length <= capacity(candidate)) ?? specs[specs.length - 1]!
+  const spec = Option.getOrElse(
+    Arr.findFirst(specs, (candidate) => bytes.length <= capacity(candidate)),
+    () => specs[specs.length - 1]!
+  )
   const data = dataCodewordsFor(bytes, spec)
   const codewords = [...data, ...errorCorrection(data, spec.ecCodewords)]
-  const candidates = masks.map((_, mask) => build(spec, codewords, mask).modules)
-  const scores = candidates.map(penalty)
+  const candidates = Arr.map(masks, (_, mask) => build(spec, codewords, mask).modules)
+  const scores = Arr.map(candidates, penalty)
   return candidates[scores.indexOf(Math.min(...scores))]!
 }

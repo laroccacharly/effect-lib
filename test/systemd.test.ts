@@ -1,11 +1,8 @@
-import { afterAll, expect, test } from "bun:test"
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
-import { BunServices } from "@effect/platform-bun"
-import { Effect } from "effect"
+import { expect, test } from "bun:test"
+import { Array as Arr, Effect, FileSystem, Path } from "effect"
 import { install, stableBun, unitPath } from "../src/systemd/index.ts"
 import { unitFile } from "../src/systemd/unit.ts"
+import { isLive, runBun, runTest, spawnBun, waitForFile } from "./harness.ts"
 
 const config = { name: "bot", description: "Bot" } as const
 const execStart = ["/opt/bun", "/repo/src/cli.ts", "service", "run"] as const
@@ -65,76 +62,95 @@ test("puts the unit in the user unit directory", () => {
   expect(unitPath({ ...config, unitDir: "/units" })).toBe("/units/bot.service")
 })
 
-// A fake bun at each path under a temp root, so stableBun searches a PATH we control.
-const root = mkdtempSync(join(tmpdir(), "stable-bun-"))
-afterAll(() => rmSync(root, { recursive: true, force: true }))
-const fakeBun = (...directories: string[]) => {
-  for (const directory of directories) {
-    const path = join(root, directory, "bun")
-    mkdirSync(dirname(path), { recursive: true })
-    writeFileSync(path, "")
-    chmodSync(path, 0o755)
-  }
-  return (...onPath: string[]) => onPath.map((directory) => join(root, directory)).join(":")
-}
-const resolve = (searchPath: string) => Effect.runPromise(stableBun(searchPath).pipe(Effect.provide(BunServices.layer)))
-
-test("stableBun skips versioned installs for the first bun that survives an upgrade", async () => {
-  const path = fakeBun("mise/installs/bun/1.4.2/bin", "mise/installs/bun/1/bin", "mise/shims")
-  expect(await resolve(path("missing", "mise/installs/bun/1.4.2/bin", "mise/installs/bun/1/bin", "mise/shims"))).toBe(join(root, "mise/shims/bun"))
+// A temp root with a fake bun in each of `directories`, and a PATH made of `onPath` under it, so stableBun searches a PATH we control.
+const fakeBuns = Effect.fn("systemd.test.fakeBuns")(function* (directories: ReadonlyArray<string>, onPath: ReadonlyArray<string>) {
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* Path.Path
+  const root = yield* fs.makeTempDirectoryScoped({ prefix: "stable-bun-" })
+  yield* Effect.forEach(directories, (directory) =>
+    fs.makeDirectory(path.join(root, directory), { recursive: true }).pipe(
+      Effect.andThen(fs.writeFileString(path.join(root, directory, "bun"), "")),
+      Effect.andThen(fs.chmod(path.join(root, directory, "bun"), 0o755))
+    )
+  )
+  return { root, searchPath: Arr.join(Arr.map(onPath, (directory) => path.join(root, directory)), ":") }
 })
 
-test("stableBun fails when every bun on PATH is a versioned install", async () => {
-  const path = fakeBun("Cellar/bun/1.4.2/bin")
-  const error = await Effect.runPromise(stableBun(path("Cellar/bun/1.4.2/bin")).pipe(Effect.flip, Effect.provide(BunServices.layer)))
-  expect(error.message).toContain("no bun on PATH")
-})
+test("stableBun skips versioned installs for the first bun that survives an upgrade", () =>
+  runTest(
+    Effect.gen(function* () {
+      const path = yield* Path.Path
+      const versioned = ["mise/installs/bun/1.4.2/bin", "mise/installs/bun/1/bin"]
+      const { root, searchPath } = yield* fakeBuns([...versioned, "mise/shims"], ["missing", ...versioned, "mise/shims"])
+      const bun = yield* stableBun(searchPath)
+      expect(bun).toBe(path.join(root, "mise/shims/bun"))
+    })
+  ))
 
-const fixtureCli = join(import.meta.dir, "fixtures", "service-cli.ts")
+test("stableBun fails when every bun on PATH is a versioned install", () =>
+  runTest(
+    Effect.gen(function* () {
+      const { searchPath } = yield* fakeBuns(["Cellar/bun/1.4.2/bin"], ["Cellar/bun/1.4.2/bin"])
+      const error = yield* Effect.flip(stableBun(searchPath))
+      expect(error.message).toContain("no bun on PATH")
+    })
+  ))
 
-const waitForFile = async (path: string, timeoutMs: number) => {
-  const deadline = Date.now() + timeoutMs
-  while (!existsSync(path) && Date.now() < deadline) {
-    await Bun.sleep(50)
-  }
-  return existsSync(path)
-}
+const fixtureCli = Bun.fileURLToPath(new URL("fixtures/service-cli.ts", import.meta.url))
 
-test("install refuses both run and the deprecated script", async () => {
-  const unitDir = mkdtempSync(join(root, "units-"))
-  const both = install({ ...config, unitDir, run: Effect.void, script: "/repo/src/cli.ts" })
-  const error = await Effect.runPromise(both.pipe(Effect.flip, Effect.provide(BunServices.layer)))
-  expect(error.message).toBe("pass run or the deprecated script, not both")
-  expect(existsSync(join(unitDir, "bot.service"))).toBe(false)
-})
+test("install refuses both run and the deprecated script", () =>
+  runTest(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const unitDir = yield* fs.makeTempDirectoryScoped({ prefix: "units-" })
+      // oxlint-disable-next-line typescript/no-deprecated -- checks the deprecated option is still refused alongside run
+      const error = yield* Effect.flip(install({ ...config, unitDir, run: Effect.void, script: "/repo/src/cli.ts" }))
+      expect(error.message).toBe("pass run or the deprecated script, not both")
+      const written = yield* fs.exists(path.join(unitDir, "bot.service"))
+      expect(written).toBe(false)
+    })
+  ))
 
-test("service run runs the config's Effect in the foreground", async () => {
-  const markerPath = join(root, "foreground-marker")
-  const child = Bun.spawn(["bun", fixtureCli, "service", "run"], { env: { ...process.env, MARKER_PATH: markerPath }, stdout: "ignore", stderr: "inherit" })
-  const ran = await waitForFile(markerPath, 5000)
-  child.kill()
-  expect(ran).toBe(true)
-  expect(readFileSync(markerPath, "utf8")).toBe(`ran ${child.pid}`)
-})
+test("service run runs the config's Effect in the foreground", () =>
+  runTest(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const directory = yield* fs.makeTempDirectoryScoped()
+      const markerPath = path.join(directory, "foreground-marker")
+      const child = yield* spawnBun([fixtureCli, "service", "run"], { MARKER_PATH: markerPath })
+      const ran = yield* waitForFile(markerPath, "5 seconds")
+      expect(ran).toBe(true)
+      const marker = yield* fs.readFileString(markerPath)
+      expect(marker).toBe(`ran ${child.pid}`)
+    })
+  ))
 
 // Installs a real user unit, which systemd starts by re-entering the fixture CLI: LIVE=1 bun test systemd
-const live = process.env["LIVE"] === "1"
-const liveName = `effect-lib-live-${process.pid}`
-const liveMarker = join(root, "live-marker")
-const fixture = (...args: string[]) =>
-  Bun.spawnSync(["bun", fixtureCli, "service", ...args], { env: { ...process.env, SERVICE_NAME: liveName, MARKER_PATH: liveMarker }, stderr: "pipe" })
+test.skipIf(!isLive)("live: systemd runs the Effect through bun <Bun.main> service run", () =>
+  runTest(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const liveName = `effect-lib-live-${process.pid}`
+      const directory = yield* fs.makeTempDirectoryScoped()
+      const liveMarker = path.join(directory, "live-marker")
+      const fixture = (...args: string[]) => runBun([fixtureCli, "service", ...args], { SERVICE_NAME: liveName, MARKER_PATH: liveMarker })
+      const unit = unitPath({ name: liveName, description: "" })
+      yield* Effect.addFinalizer(() => fixture("uninstall").pipe(Effect.ignore))
 
-test.skipIf(!live)("live: systemd runs the Effect through bun <Bun.main> service run", async () => {
-  try {
-    const installed = fixture("install")
-    expect(installed.stderr.toString()).not.toContain("Error")
-    expect(installed.exitCode).toBe(0)
-    const unit = readFileSync(unitPath({ name: liveName, description: "" }), "utf8")
-    expect(unit).toContain(` ${fixtureCli} service run\n`)
-    expect(unit).toContain(`Environment="MARKER_PATH=${liveMarker}"\n`)
-    expect(await waitForFile(liveMarker, 10_000)).toBe(true)
-  } finally {
-    fixture("uninstall")
-  }
-  expect(existsSync(unitPath({ name: liveName, description: "" }))).toBe(false)
-})
+      const installed = yield* fixture("install")
+      expect(installed.stderr).not.toContain("Error")
+      expect(Number(installed.code)).toBe(0)
+      const text = yield* fs.readFileString(unit)
+      expect(text).toContain(` ${fixtureCli} service run\n`)
+      expect(text).toContain(`Environment="MARKER_PATH=${liveMarker}"\n`)
+      const ran = yield* waitForFile(liveMarker, "10 seconds")
+      expect(ran).toBe(true)
+
+      yield* fixture("uninstall")
+      const kept = yield* fs.exists(unit)
+      expect(kept).toBe(false)
+    })
+  ))

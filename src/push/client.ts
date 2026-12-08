@@ -1,4 +1,4 @@
-import { Context, Effect, Layer, Option, Redacted, Schema } from "effect"
+import { Array as Arr, Context, Effect, Layer, Option, Redacted, Schema, String as Str } from "effect"
 import { type HttpClient, HttpClientRequest, type HttpClientResponse } from "effect/http"
 import type { CredentialsError, Keyring } from "../credentials/keyring.ts"
 import { secret } from "../credentials/secret.ts"
@@ -15,7 +15,7 @@ export interface NotifyOptions {
   readonly title?: string
 }
 
-export class PushError extends Schema.TaggedError<PushError>()("PushError", {
+export class PushError extends Schema.TaggedError<PushError, { readonly brand: unique symbol }>()("PushError", {
   message: Schema.String,
 }) {}
 
@@ -25,7 +25,7 @@ export class Push extends Context.Service<
     // Sends a notification. Succeeds once Pushover has accepted it.
     readonly notify: (message: string, options?: NotifyOptions) => Effect.Effect<void, PushError | CredentialsError>
   }
->()("effect-lib/push/Push") {}
+>()("effect-lib/push/client/Push") {}
 
 const Answer = Schema.Struct({ status: Schema.Int, errors: Schema.optional(Schema.Array(Schema.String)) })
 const decodeAnswer = Schema.decodeUnknownOption(Schema.fromJsonString(Answer))
@@ -40,7 +40,7 @@ const checkAnswer = Effect.fnUntraced(function* (response: HttpClientResponse.Ht
   }
   const reasons = answer.pipe(
     Option.flatMap(({ errors }) => Option.fromUndefinedOr(errors)),
-    Option.match({ onNone: () => text.slice(0, 500), onSome: (errors) => errors.join(", ") })
+    Option.match({ onNone: () => Str.takeLeft(text, 500), onSome: (errors) => Arr.join(errors, ", ") })
   )
   return yield* new PushError({ message: `Pushover answered ${response.status}: ${reasons}` })
 })

@@ -1,6 +1,5 @@
-import { join, resolve } from "node:path"
 import { Effect, FileSystem, Schema } from "effect"
-import { configHome } from "../shared/xdg.ts"
+import { absoluteRoot, defaultPluginsDir, linkPath, manifestPath } from "./paths.ts"
 import { OmarchyPluginError } from "./error.ts"
 
 export interface PluginConfig {
@@ -20,20 +19,19 @@ export interface Plugin {
 
 const Manifest = Schema.fromJsonString(Schema.Struct({ id: Schema.String }))
 
-export const pluginsDir = (config: PluginConfig) => config.pluginsDir ?? join(configHome(), "omarchy", "plugins")
+export const pluginsDir = (config: PluginConfig) => config.pluginsDir ?? defaultPluginsDir()
 
 // The id comes from manifest.json, so it is read on every call instead of copied into the config.
 export const loadPlugin = Effect.fn("loadPlugin")(function* loadPlugin(
   config: PluginConfig
 ): Effect.fn.Return<Plugin, OmarchyPluginError, FileSystem.FileSystem> {
   const fs = yield* FileSystem.FileSystem
-  // Absolute, since the symlink's target is read relative to the plugins dir.
-  const root = resolve(config.root)
-  const path = join(root, "manifest.json")
+  const root = absoluteRoot(config.root)
+  const path = manifestPath(root)
   const { id } = yield* fs.readFileString(path).pipe(
     Effect.flatMap(Schema.decodeEffect(Manifest)),
     Effect.mapError((cause) => new OmarchyPluginError({ message: `could not read the plugin id from ${path}: ${cause.message}` }))
   )
   const dir = pluginsDir(config)
-  return { id, root, pluginsDir: dir, link: join(dir, id) }
+  return { id, root, pluginsDir: dir, link: linkPath(dir, id) }
 })

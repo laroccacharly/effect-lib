@@ -1,4 +1,4 @@
-import { Console, Effect, FileSystem, Option, type PlatformError, Schema } from "effect"
+import { Array as Arr, Console, DateTime, Effect, FileSystem, Option, type PlatformError, Predicate, Record as Rec, Schema, String as Str } from "effect"
 import { Command, Flag } from "effect/cli"
 import { path, type FileLogOptions } from "./file.ts"
 
@@ -26,7 +26,7 @@ const isLevel = Schema.is(Schema.Literals(LEVELS))
 
 // Effect writes levels in capitals, like INFO; an unknown level ranks below every known one.
 const levelRank = (level: string) => {
-  const lower = level.toLowerCase()
+  const lower = Str.toLowerCase(level)
   if (!isLevel(lower)) {
     return -1
   }
@@ -37,29 +37,39 @@ const levelRank = (level: string) => {
 const isAtLevel = (filter: Filter, entry: Option.Option<Entry>) =>
   Option.match(filter.level, { onNone: () => true, onSome: (level) => Option.exists(entry, (found) => levelRank(found.level) >= LEVELS.indexOf(level)) })
 
-const containsText = (filter: Filter, line: string) => Option.match(filter.grep, { onNone: () => true, onSome: (text) => line.toLowerCase().includes(text.toLowerCase()) })
+const containsText = (filter: Filter, line: string) => Option.match(filter.grep, { onNone: () => true, onSome: (text) => Str.includes(Str.toLowerCase(text))(Str.toLowerCase(line)) })
 
 const matches = (filter: Filter, line: string, entry: Option.Option<Entry>) => isAtLevel(filter, entry) && containsText(filter, line)
 
-const pad = (value: number, length = 2) => String(value).padStart(length, "0")
+const pad = (value: number, length = 2) => Str.padStart(length, "0")(String(value))
 
-// Local time, like 2026-11-04 14:24:06.764.
-const localTime = (timestamp: string) => {
-  const date = new Date(timestamp)
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}.${pad(date.getMilliseconds(), 3)}`
-}
+const localZone = DateTime.zoneMakeLocal()
+
+// Local time, like 2026-11-04 14:24:06.764; a timestamp that is not one is shown as written.
+const localTime = (timestamp: string) =>
+  Option.match(DateTime.makeZoned(timestamp, { timeZone: localZone }), {
+    onNone: () => timestamp,
+    onSome: (zoned) => {
+      const at = DateTime.toParts(zoned)
+      return `${at.year}-${pad(at.month)}-${pad(at.day)} ${pad(at.hour)}:${pad(at.minute)}:${pad(at.second)}.${pad(at.millisecond, 3)}`
+    },
+  })
+
+const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Json))
 
 const text = (value: Schema.Json) => {
-  if (typeof value === "string") {
+  if (Predicate.isString(value)) {
     return value
   }
-  return JSON.stringify(value)
+  return encodeJson(value)
 }
 
 // `Effect.log("a", 1)` stores ["a", 1], printed as `a 1`.
+const isJsonArray = Schema.is(Schema.Array(Schema.Json))
+
 const messageText = (message: Schema.Json) => {
-  if (Array.isArray(message)) {
-    return message.map(text).join(" ")
+  if (isJsonArray(message)) {
+    return Arr.join(Arr.map(message, text), " ")
   }
   return text(message)
 }
@@ -67,19 +77,19 @@ const messageText = (message: Schema.Json) => {
 // `<time> <LEVEL> <message> key=value span=12ms`, then the cause, indented.
 const pretty = (entry: Entry) => {
   const fields = [
-    ...Object.entries(entry.annotations ?? {}).map(([key, value]) => `${key}=${text(value)}`),
-    ...Object.entries(entry.spans ?? {}).map(([label, millis]) => `${label}=${millis}ms`),
+    ...Arr.map(Rec.toEntries(entry.annotations ?? {}), ([key, value]) => `${key}=${text(value)}`),
+    ...Arr.map(Rec.toEntries(entry.spans ?? {}), ([label, millis]) => `${label}=${millis}ms`),
   ]
-  const head = [localTime(entry.timestamp), entry.level.padEnd(5), messageText(entry.message), ...fields].join(" ")
+  const head = Arr.join([localTime(entry.timestamp), Str.padEnd(5)(entry.level), messageText(entry.message), ...fields], " ")
   if (entry.cause === undefined) {
     return head
   }
-  return `${head}\n${entry.cause.replace(/^/gmu, "  ")}`
+  return `${head}\n${Str.replace(/^/gmu, "  ")(entry.cause)}`
 }
 
 // The matching lines among `lines`, as JSON or pretty-printed.
 const render = (lines: ReadonlyArray<string>, filter: Filter, json: boolean) =>
-  lines.flatMap((line) => {
+  Arr.flatMap(lines, (line) => {
     const entry = decodeEntry(line)
     if (line === "" || !matches(filter, line, entry)) {
       return []
@@ -94,7 +104,7 @@ const printAll = (lines: ReadonlyArray<string>) => {
   if (lines.length === 0) {
     return Effect.void
   }
-  return Console.log(lines.join("\n"))
+  return Console.log(Arr.join(lines, "\n"))
 }
 
 const fileSize = (fs: FileSystem.FileSystem, file: string) =>
@@ -109,6 +119,9 @@ const readRange =
   (handle: FileSystem.File): Read =>
   (from, to) =>
     handle.readAlloc(to - from, { position: BigInt(from) }).pipe(Effect.map(Option.getOrElse(() => new Uint8Array())))
+
+// Up to and including the last newline.
+const completeText = (chunk: string) => Option.match(Str.lastIndexOf("\n")(chunk), { onNone: () => "", onSome: (index) => Str.slice(0, index + 1)(chunk) })
 
 // Prints what is appended after byte `offset` every half second, until interrupted; starts over when the file is cleared.
 const follow = Effect.fnUntraced(function* follow(file: string, offset: number, filter: Filter, json: boolean) {
@@ -125,11 +138,14 @@ const follow = Effect.fnUntraced(function* follow(file: string, offset: number, 
       continue
     }
     const from = position
-    const chunk = decoder.decode(yield* Effect.scoped(fs.open(file, { flag: "r" }).pipe(Effect.flatMap((handle) => readRange(handle)(from, size)))))
+    const bytes = yield* fs.open(file, { flag: "r" }).pipe(
+      Effect.flatMap((handle) => readRange(handle)(from, size)),
+      Effect.scoped
+    )
     // Keeps a line still being written for the next read.
-    const complete = chunk.slice(0, chunk.lastIndexOf("\n") + 1)
+    const complete = completeText(decoder.decode(bytes))
     position += new TextEncoder().encode(complete).length
-    yield* printAll(render(complete.split("\n"), filter, json))
+    yield* printAll(render(Str.split(complete, "\n"), filter, json))
   }
 })
 
@@ -147,7 +163,8 @@ const concat = (head: Uint8Array, tail: Uint8Array) => {
 const endOfLastLine = Effect.fnUntraced(function* endOfLastLine(read: Read, size: number) {
   for (let to = size; to > 0; to = Math.max(0, to - CHUNK)) {
     const from = Math.max(0, to - CHUNK)
-    const lastNewline = (yield* read(from, to)).lastIndexOf(NEWLINE)
+    const bytes = yield* read(from, to)
+    const lastNewline = bytes.lastIndexOf(NEWLINE)
     if (lastNewline !== -1) {
       return from + lastNewline + 1
     }
@@ -175,11 +192,12 @@ const lastRendered = Effect.fnUntraced(function* lastRendered(read: Read, end: n
   let found: ReadonlyArray<string> = []
   while (start > 0 && found.length < count) {
     const from = Math.max(0, start - CHUNK)
-    const bytes = concat(yield* read(from, start), carry)
+    const chunk = yield* read(from, start)
+    const bytes = concat(chunk, carry)
     start = from
     const cut = completeLinesStart(bytes, start === 0)
     carry = bytes.subarray(0, cut)
-    found = [...renderLines(decoder.decode(bytes.subarray(cut)).split("\n")), ...found].slice(-count)
+    found = Arr.takeRight([...renderLines(Str.split(decoder.decode(bytes.subarray(cut)), "\n")), ...found], count)
   }
   return found
 })
@@ -188,14 +206,13 @@ const lastRendered = Effect.fnUntraced(function* lastRendered(read: Read, end: n
 const lastEntries = Effect.fnUntraced(function* lastEntries(file: string, count: number, filter: Filter, json: boolean) {
   const fs = yield* FileSystem.FileSystem
   const size = yield* fileSize(fs, file)
-  return yield* Effect.scoped(
-    Effect.gen(function* () {
-      const read = readRange(yield* fs.open(file, { flag: "r" }))
-      const end = yield* endOfLastLine(read, size)
-      const entries = yield* lastRendered(read, end, count, (lines) => render(lines, filter, json))
-      return { entries, end }
-    })
-  )
+  return yield* Effect.gen(function* () {
+    const handle = yield* fs.open(file, { flag: "r" })
+    const read = readRange(handle)
+    const end = yield* endOfLastLine(read, size)
+    const entries = yield* lastRendered(read, end, count, (lines) => render(lines, filter, json))
+    return { entries, end }
+  }).pipe(Effect.scoped)
 })
 
 const show = Effect.fnUntraced(function* show(file: string, options: Filter & { readonly lines: number; readonly json: boolean; readonly follow: boolean }) {
@@ -217,7 +234,8 @@ const show = Effect.fnUntraced(function* show(file: string, options: Filter & { 
 
 const clear = Effect.fnUntraced(function* clear(file: string) {
   const fs = yield* FileSystem.FileSystem
-  if (!(yield* fs.exists(file))) {
+  const exists = yield* fs.exists(file)
+  if (!exists) {
     return yield* Console.log(`${file} does not exist yet`)
   }
   yield* fs.truncate(file)

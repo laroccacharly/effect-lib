@@ -32,7 +32,8 @@ export const workerHealth = (urlName: string): Verification => {
   return {
     secrets: [url],
     wait: Effect.fn("deploy.workerHealth")(function* ({ version }: { readonly version: string }) {
-      const origin = Redacted.value(yield* url.resolve)
+      const resolved = yield* url.resolve
+      const origin = Redacted.value(resolved)
       const healthUrl = yield* waitForHealth(origin, version)
       yield* Console.log(`${healthUrl} answers ${version}`)
     }),

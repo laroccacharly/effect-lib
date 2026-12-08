@@ -1,7 +1,7 @@
 import { Effect, Schema, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 
-export class ClipboardError extends Schema.TaggedError<ClipboardError>()("ClipboardError", {
+export class ClipboardError extends Schema.TaggedError<ClipboardError, { readonly brand: unique symbol }>()("ClipboardError", {
   message: Schema.String,
 }) {}
 

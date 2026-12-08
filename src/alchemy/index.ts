@@ -16,11 +16,8 @@ export { StatePassphrase } from "../deploy/state.ts"
  */
 export const encryptedState = localState().pipe(
   Layer.provide(
-    Layer.unwrap(
-      StatePassphrase.resolve.pipe(
-        Effect.map((passphrase) => passphraseEncryption({ passphrase })),
-        Effect.provide(layer(defaultKeyring()))
-      )
+    Layer.unwrap(StatePassphrase.resolve.pipe(Effect.map((passphrase) => passphraseEncryption({ passphrase })))).pipe(
+      Layer.provide(layer(defaultKeyring()))
     )
   ),
   Layer.orDie

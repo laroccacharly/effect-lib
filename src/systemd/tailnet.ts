@@ -47,7 +47,8 @@ export const printServiceUrl = Effect.fnUntraced(function* printServiceUrl<E, R>
   const url = yield* serviceUrl(config, port)
   yield* Console.log(url)
   if (qr) {
-    yield* Console.log(yield* terminalQrCode(url))
+    const code = yield* terminalQrCode(url)
+    yield* Console.log(code)
   }
 })
 

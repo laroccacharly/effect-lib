@@ -1,13 +1,14 @@
 #!/usr/bin/env bun
 // A CLI with a run-based service, as a consumer writes one; the tests drive it as a child process.
 import { BunRuntime, BunServices } from "@effect/platform-bun"
-import { Effect, FileSystem } from "effect"
+import { Config, Effect, FileSystem } from "effect"
 import { Command } from "effect/cli"
 import { serviceCommand } from "../../src/systemd/index.ts"
 
 // Read at install time and written into the unit, so the service sees the same values.
-const markerPath = process.env["MARKER_PATH"] ?? ""
-const serviceName = process.env["SERVICE_NAME"] ?? "effect-lib-fixture"
+const fromEnv = (name: string, fallback: string) => Effect.runSync(Config.String(name).pipe(Config.withDefault(fallback)))
+const markerPath = fromEnv("MARKER_PATH", "")
+const serviceName = fromEnv("SERVICE_NAME", "effect-lib-fixture")
 
 // Leaves a marker, then stays up like a server.
 const writeMarker = Effect.gen(function* () {

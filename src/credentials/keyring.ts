@@ -1,10 +1,11 @@
-import { Context, type Duration, Effect, Layer, Option, Schedule, Schema } from "effect"
+import { Array as Arr, Context, type Duration, Effect, Layer, Option, Predicate, Record as Rec, Schedule, Schema, String as Str } from "effect"
 
 // One service for every app, so apps that declare the same secret name share the stored value.
 export const SERVICE = "effect-lib/credentials"
 
-export class CredentialsError extends Schema.TaggedError<CredentialsError>()("CredentialsError", {
-  name: Schema.String,
+export class CredentialsError extends Schema.TaggedError<CredentialsError, { readonly brand: unique symbol }>()("CredentialsError", {
+  // The secret's name, like OPENAI_API_KEY.
+  secret: Schema.String,
   // missing: in neither the environment nor the keyring; invalid: does not match the schema; keyring: the OS keyring failed;
   // exists: the keyring already has it and overwriting was not asked for; locked: the keyring is locked, or refused the password to unlock it.
   reason: Schema.Literals(["missing", "invalid", "keyring", "exists", "locked"]),
@@ -19,25 +20,33 @@ export interface Keyring {
   readonly remove: (name: string) => Effect.Effect<boolean, CredentialsError>
 }
 
-// A way to reach the keyring; recovery tries each in order.
+// A way to reach the keyring; recovery tries each in order. Each failure is a KeyringBackendError.
 export interface Backend {
-  readonly get: (name: string) => Promise<string | null>
-  readonly set: (name: string, value: string) => Promise<void>
-  readonly remove: (name: string) => Promise<boolean>
+  readonly get: (name: string) => Effect.Effect<Option.Option<string>, KeyringBackendError>
+  readonly set: (name: string, value: string) => Effect.Effect<void, KeyringBackendError>
+  readonly remove: (name: string) => Effect.Effect<boolean, KeyringBackendError>
 }
+
+export class KeyringBackendError extends Schema.TaggedError<KeyringBackendError, { readonly brand: unique symbol }>()("KeyringBackendError", {
+  message: Schema.String,
+}) {}
+
+const describe = <C>(cause: C) => {
+  if (Predicate.isError(cause)) {
+    return cause.message
+  }
+  return String(cause)
+}
+
+const backendCall = <A>(run: () => Promise<A>) =>
+  Effect.tryPromise({ try: run, catch: (cause) => new KeyringBackendError({ message: describe(cause) }) })
 
 // Bun.secrets in this process. Its connection goes stale when the keyring daemon restarts.
 export const inProcess = (service: string): Backend => ({
-  get: async (name) => await Bun.secrets.get({ service, name }),
-  set: async (name, value) => {
-    await Bun.secrets.set({ service, name, value })
-  },
-  remove: async (name) => await Bun.secrets.delete({ service, name }),
+  get: (name) => backendCall(() => Bun.secrets.get({ service, name })).pipe(Effect.map(Option.fromNullOr)),
+  set: (name, value) => backendCall(() => Bun.secrets.set({ service, name, value })),
+  remove: (name) => backendCall(() => Bun.secrets.delete({ service, name })),
 })
-
-class KeyringBackendError extends Schema.TaggedError<KeyringBackendError, { readonly brand: unique symbol }>()("KeyringBackendError", {
-  message: Schema.String,
-}) {}
 
 const freshScript = `
 const { op, service, name, value } = await Bun.stdin.json()
@@ -45,36 +54,38 @@ const result = op === "get" ? await Bun.secrets.get({ service, name }) : op === 
 process.stdout.write(JSON.stringify(result ?? null))
 `
 
-const fresh = async <A, I>(schema: Schema.Codec<A, I>, request: { readonly op: string; readonly service: string; readonly name: string; readonly value?: string }) => {
-  // BUN_BE_BUN makes a `bun build --compile` binary act as bun. The request goes over stdin, so a value never shows in argv.
-  const child = Bun.spawn([process.execPath, "-e", freshScript], {
-    env: { ...process.env, BUN_BE_BUN: "1" },
-    stdin: new Blob([JSON.stringify(request)]),
-    stdout: "pipe",
-    stderr: "pipe",
+const FreshRequest = Schema.fromJsonString(
+  Schema.Struct({ op: Schema.String, service: Schema.String, name: Schema.String, value: Schema.optionalKey(Schema.String) })
+)
+type FreshRequest = typeof FreshRequest.Type
+
+const runFresh = (request: string) =>
+  backendCall(() => {
+    // BUN_BE_BUN makes a `bun build --compile` binary act as bun. The request goes over stdin, so a value never shows in argv.
+    const child = Bun.spawn([process.execPath, "-e", freshScript], {
+      env: { ...process.env, BUN_BE_BUN: "1" },
+      stdin: new Blob([request]),
+      stdout: "pipe",
+      stderr: "pipe",
+    })
+    return Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited])
   })
-  const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited])
+
+const fresh = Effect.fnUntraced(function* <A, I>(schema: Schema.Codec<A, I>, request: FreshRequest) {
+  const encoded = yield* Schema.encodeEffect(FreshRequest)(request).pipe(Effect.mapError((error) => new KeyringBackendError({ message: error.message })))
+  const [stdout, stderr, code] = yield* runFresh(encoded)
   if (code !== 0) {
-    throw new KeyringBackendError({ message: stderr.trim() || `keyring subprocess exited with ${code}` })
+    return yield* new KeyringBackendError({ message: Str.trim(stderr) || `keyring subprocess exited with ${code}` })
   }
-  return Schema.decodeSync(Schema.fromJsonString(schema))(stdout)
-}
+  return yield* Schema.decodeEffect(Schema.fromJsonString(schema))(stdout).pipe(Effect.mapError((error) => new KeyringBackendError({ message: error.message })))
+})
 
 // Bun.secrets in a new process, which opens a new keyring connection.
 export const freshProcess = (service: string): Backend => ({
-  get: async (name) => await fresh(Schema.NullOr(Schema.String), { op: "get", service, name }),
-  set: async (name, value) => {
-    await fresh(Schema.Null, { op: "set", service, name, value })
-  },
-  remove: async (name) => await fresh(Schema.Boolean, { op: "delete", service, name }),
+  get: (name) => fresh(Schema.NullOr(Schema.String), { op: "get", service, name }).pipe(Effect.map(Option.fromNullOr)),
+  set: (name, value) => fresh(Schema.Null, { op: "set", service, name, value }).pipe(Effect.asVoid),
+  remove: (name) => fresh(Schema.Boolean, { op: "delete", service, name }),
 })
-
-const describe = <C>(cause: C) => {
-  if (cause instanceof Error) {
-    return cause.message
-  }
-  return String(cause)
-}
 
 export interface RecoveryOptions {
   // Retries back off exponentially from `retryDelay`; the defaults, 3 from 200ms, wait about 1.4s in total,
@@ -83,36 +94,35 @@ export interface RecoveryOptions {
   readonly retryTimes?: number
 }
 
-// The first backend's answer that does not throw; otherwise throws every failure, in order.
-const firstSucceeding = async <A>(backends: ReadonlyArray<Backend>, run: (backend: Backend) => Promise<A>) => {
-  const failures: string[] = []
-  for (const backend of backends) {
-    try {
-      return await run(backend)
-    } catch (cause) {
-      failures.push(describe(cause))
-    }
-  }
-  throw new KeyringBackendError({ message: failures.join("; then ") })
+// The first backend's answer that does not fail; otherwise fails with every failure, in order.
+const firstSucceeding = <A>(backends: ReadonlyArray<Backend>, run: (backend: Backend) => Effect.Effect<A, KeyringBackendError>) => {
+  const tryFrom = (index: number, failures: ReadonlyArray<string>): Effect.Effect<A, KeyringBackendError> =>
+    Option.match(Arr.get(backends, index), {
+      onNone: () => Effect.fail(new KeyringBackendError({ message: Arr.join(failures, "; then ") })),
+      onSome: (backend) => run(backend).pipe(Effect.catch((error) => tryFrom(index + 1, [...failures, error.message]))),
+    })
+  return tryFrom(0, [])
 }
 
 // Tries each backend in order, then retries the whole sequence on the schedule.
 export const fromBackends = (backends: ReadonlyArray<Backend>, options: RecoveryOptions = {}): Keyring => {
-  const attempt = <A>(name: string, action: string, run: (backend: Backend) => Promise<A>) =>
-    Effect.tryPromise({
-      try: async () => await firstSucceeding(backends, run),
-      catch: (cause) =>
-        new CredentialsError({
-          name,
-          reason: "keyring",
-          message: `could not ${action} ${name} in the OS keyring (${describe(cause)}); on Linux this needs a running secret service such as GNOME Keyring`,
-        }),
-    }).pipe(Effect.retry({ schedule: Schedule.exponential(options.retryDelay ?? "200 millis"), times: options.retryTimes ?? 3 }))
+  const attempt = <A>(name: string, action: string, run: (backend: Backend) => Effect.Effect<A, KeyringBackendError>) =>
+    firstSucceeding(backends, run).pipe(
+      Effect.retry({ schedule: Schedule.exponential(options.retryDelay ?? "200 millis"), times: options.retryTimes ?? 3 }),
+      Effect.mapError(
+        (cause) =>
+          new CredentialsError({
+            secret: name,
+            reason: "keyring",
+            message: `could not ${action} ${name} in the OS keyring (${cause.message}); on Linux this needs a running secret service such as GNOME Keyring`,
+          })
+      )
+    )
 
   return {
-    get: (name) => attempt(name, "read", async (backend) => await backend.get(name)).pipe(Effect.map(Option.fromNullishOr)),
-    set: (name, value) => attempt(name, "store", async (backend) => await backend.set(name, value)),
-    remove: (name) => attempt(name, "delete", async (backend) => await backend.remove(name)),
+    get: (name) => attempt(name, "read", (backend) => backend.get(name)),
+    set: (name, value) => attempt(name, "store", (backend) => backend.set(name, value)),
+    remove: (name) => attempt(name, "delete", (backend) => backend.remove(name)),
   }
 }
 
@@ -121,7 +131,7 @@ export const bunKeyring = (service = SERVICE, options: RecoveryOptions = {}): Ke
 
 // An in-memory keyring for tests.
 export const memoryKeyring = (initial: Readonly<Record<string, string>> = {}): Keyring => {
-  const entries = new Map(Object.entries(initial))
+  const entries = new Map(Rec.toEntries(initial))
   return {
     get: (name) => Effect.sync(() => Option.fromNullishOr(entries.get(name))),
     set: (name, value) => Effect.sync(() => void entries.set(name, value)),
@@ -138,6 +148,6 @@ export const layer = (keyring: Keyring): Layer.Layer<Keyring> => Layer.succeed(K
 // and login fails instead of storing.
 export const envOnlyLayer: Layer.Layer<Keyring> = layer({
   get: () => Effect.succeedNone,
-  set: (name) => Effect.fail(new CredentialsError({ name, reason: "keyring", message: `no keyring here: set ${name} in the environment` })),
+  set: (name) => Effect.fail(new CredentialsError({ secret: name, reason: "keyring", message: `no keyring here: set ${name} in the environment` })),
   remove: () => Effect.succeed(false),
 })

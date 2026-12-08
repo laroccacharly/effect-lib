@@ -1,5 +1,5 @@
 import { isIP } from "node:net"
-import { Effect, Layer, Option } from "effect"
+import { Effect, Layer, Option, String as Str } from "effect"
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
 import { makeResolver } from "./resolver.ts"
 
@@ -15,7 +15,7 @@ type Resolve = (hostname: string) => Effect.Effect<Option.Option<string>>
 
 // Addresses and localhost are the machine's to reach.
 const isAddressOrLocalhost = (hostname: string) =>
-  isIP(hostname.replace(/^\[(.*)\]$/u, "$1")) !== 0 || hostname === "localhost" || hostname.endsWith(".localhost")
+  isIP(Str.replace(/^\[(.*)\]$/u, "$1")(hostname)) !== 0 || hostname === "localhost" || Str.endsWith(".localhost")(hostname)
 
 // The request sent to `address`, still naming its host in the Host header. A string url keeps its url params.
 const atAddress = (request: HttpClientRequest.HttpClientRequest, url: URL, address: string) => {
@@ -26,11 +26,13 @@ const atAddress = (request: HttpClientRequest.HttpClientRequest, url: URL, addre
 
 // Bun's fetch checks the certificate against `tls.serverName`, the hostname, rather than the address it connects to.
 const checkingCertificateFor = (hostname: string) => <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-  Effect.flatMap(Effect.serviceOption(FetchHttpClient.RequestInit), (current) => {
-    const base: BunFetchRequestInit = Option.getOrElse(current, () => ({}))
-    const init: BunFetchRequestInit = { ...base, tls: { ...base.tls, serverName: hostname } }
-    return Effect.provideService(effect, FetchHttpClient.RequestInit, init)
-  })
+  Effect.serviceOption(FetchHttpClient.RequestInit).pipe(
+    Effect.flatMap((current) => {
+      const base: BunFetchRequestInit = Option.getOrElse(current, () => ({}))
+      const init: BunFetchRequestInit = { ...base, tls: { ...base.tls, serverName: hostname } }
+      return Effect.provideService(effect, FetchHttpClient.RequestInit, init)
+    })
+  )
 
 // Sends `request` to the address `resolve` gives its host; through the machine's resolver when it gives none.
 const executeAtResolvedAddress = (client: HttpClient.HttpClient, resolve: Resolve) =>
@@ -48,7 +50,7 @@ const executeAtResolvedAddress = (client: HttpClient.HttpClient, resolve: Resolv
 
 const resolvingWith = (client: HttpClient.HttpClient, resolve: Resolve): HttpClient.HttpClient => {
   const execute = executeAtResolvedAddress(client, resolve)
-  return HttpClient.makeWith((request: Effect.Effect<HttpClientRequest.HttpClientRequest>) => Effect.flatMap(request, execute), Effect.succeed)
+  return HttpClient.makeWith((request: Effect.Effect<HttpClientRequest.HttpClientRequest>) => request.pipe(Effect.flatMap(execute)), Effect.succeed)
 }
 
 /**
@@ -60,6 +62,7 @@ export const layer = (options: CloudflareDnsOptions = {}): Layer.Layer<HttpClien
     HttpClient.HttpClient,
     Effect.gen(function* () {
       const client = yield* HttpClient.HttpClient
-      return resolvingWith(client, yield* makeResolver(client, options.resolver ?? RESOLVER))
+      const resolve = yield* makeResolver(client, options.resolver ?? RESOLVER)
+      return resolvingWith(client, resolve)
     })
   ).pipe(Layer.provide(FetchHttpClient.layer))

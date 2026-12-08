@@ -1,4 +1,4 @@
-import { Console, Effect } from "effect"
+import { Console, Effect, String as Str } from "effect"
 import { Command, Flag } from "effect/cli"
 import { terminalQrCode } from "./qr.ts"
 import { publicUrl, serve, serveStatus, status, unserve, type Ports } from "./tailscale.ts"
@@ -18,11 +18,12 @@ const printUrl = Effect.fnUntraced(function* printUrl(tailscalePort: number, qr:
   const url = yield* publicUrl(tailscalePort)
   yield* Console.log(`URL: ${url}`)
   if (qr) {
-    yield* Console.log(yield* terminalQrCode(url))
+    const code = yield* terminalQrCode(url)
+    yield* Console.log(code)
   }
 })
 
-const printOutput = (title: string, output: string) => Console.log(`${title}:\n${output.trim() || "  (none)"}`)
+const printOutput = (title: string, output: string) => Console.log(`${title}:\n${Str.trim(output) || "  (none)"}`)
 
 const printHealth = <E, R, RHealth>(config: TailscaleCommandConfig<E, R, RHealth>, serverPort: number) => {
   if (config.health === undefined) {
@@ -41,8 +42,10 @@ const install = Effect.fnUntraced(function* install<E, R, RHealth>(config: Tails
 
 const showStatus = Effect.fnUntraced(function* showStatus<E, R, RHealth>(config: TailscaleCommandConfig<E, R, RHealth>) {
   const ports = yield* config.ports
-  yield* printOutput("Tailscale status", yield* status)
-  yield* printOutput("Tailscale serve configuration", yield* serveStatus)
+  const tailscaleStatus = yield* status
+  yield* printOutput("Tailscale status", tailscaleStatus)
+  const served = yield* serveStatus
+  yield* printOutput("Tailscale serve configuration", served)
   yield* printHealth(config, ports.serverPort)
   yield* printUrl(ports.tailscalePort, false)
 })

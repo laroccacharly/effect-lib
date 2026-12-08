@@ -12,6 +12,9 @@ export const REGISTRY_BUSY_TIMEOUT_MS = 5000
 
 export const DEFAULT_EVENTS_LIMIT = 50
 
+export const WAIT_FOR_SERVICE_TIMEOUT = "5 seconds"
+export const WAIT_FOR_SERVICE_INTERVAL = "20 millis"
+
 export const EVENT_KIND_STARTED = "started"
 export const EVENT_KIND_STOPPED = "stopped"
 export const EVENT_KIND_STALE = "stale"

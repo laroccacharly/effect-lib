@@ -1,18 +1,23 @@
 // Apps reading secrets from a running vault, falling back to the OS keyring for the secrets the vault does not hold.
 
 import { Effect, Option, Schema } from "effect"
+import { HttpClientRequest, type HttpClientResponse } from "effect/http"
+import { unixSocketClient } from "../../shared/unix-http.ts"
 import { bunKeyring, CredentialsError, type Keyring } from "../keyring.ts"
 import { secretPath, VaultAnswer, type VaultOptions, vaultSocket } from "./protocol.ts"
 
 const unreadable = (name: string, socket: string) => () =>
-  new CredentialsError({ name, reason: "keyring", message: `the vault at ${socket} gave an unreadable answer about ${name}` })
+  new CredentialsError({ secret: name, reason: "keyring", message: `the vault at ${socket} gave an unreadable answer about ${name}` })
 
 // None when no vault listens on the socket.
 const request = (socket: string, name: string) =>
-  Effect.tryPromise(async () => await fetch(`http://vault${secretPath(name)}`, { unix: socket })).pipe(Effect.option)
+  unixSocketClient(socket).pipe(
+    Effect.flatMap((client) => client.execute(HttpClientRequest.get(`http://vault${secretPath(name)}`))),
+    Effect.option
+  )
 
-const decodeAnswer = (name: string, socket: string, response: Response) =>
-  Effect.tryPromise(async () => await response.text()).pipe(
+const decodeAnswer = (name: string, socket: string, response: HttpClientResponse.HttpClientResponse) =>
+  response.text.pipe(
     Effect.flatMap(Schema.decodeEffect(Schema.fromJsonString(VaultAnswer))),
     Effect.mapError(unreadable(name, socket))
   )
@@ -30,27 +35,28 @@ const askVault = Effect.fn("vault.ask")(function* (
   if (Option.isNone(response)) {
     return Option.none<VaultAnswer>()
   }
-  return Option.some(yield* decodeAnswer(name, socket.value, response.value))
+  const answer = yield* decodeAnswer(name, socket.value, response.value)
+  return Option.some(answer)
 })
 
-const couldNotRead = (name: string, message: string) => new CredentialsError({ name, reason: "keyring", message: `the vault could not read ${name}: ${message}` })
+const couldNotRead = (name: string, message: string) => new CredentialsError({ secret: name, reason: "keyring", message: `the vault could not read ${name}: ${message}` })
 
 // `missing` decides what a secret the vault does not hold resolves to.
 const valueOf = (name: string, missing: Effect.Effect<Option.Option<string>, CredentialsError>) =>
   VaultAnswer.match({
     found: ({ value }) => Effect.succeedSome(value),
     missing: () => missing,
-    locked: ({ message }) => Effect.fail(new CredentialsError({ name, reason: "locked", message: `${name} is in the vault, which is locked: ${message}` })),
+    locked: ({ message }) => Effect.fail(new CredentialsError({ secret: name, reason: "locked", message: `${name} is in the vault, which is locked: ${message}` })),
     failed: ({ message }) => Effect.fail(couldNotRead(name, message)),
   })
 
 const readOnly = (name: string) =>
-  Effect.fail(new CredentialsError({ name, reason: "keyring", message: `the vault is read-only here: change ${name} with the vault's own commands` }))
+  Effect.fail(new CredentialsError({ secret: name, reason: "keyring", message: `the vault is read-only here: change ${name} with the vault's own commands` }))
 
 // Only the vault: fails when none is running, and never writes.
 export const vaultKeyring = (options: VaultOptions = {}): Keyring => {
   const notRunning = (name: string) =>
-    new CredentialsError({ name, reason: "keyring", message: `no vault is running to read ${name} from; start it, or point EFFECT_LIB_VAULT at its socket` })
+    new CredentialsError({ secret: name, reason: "keyring", message: `no vault is running to read ${name} from; start it, or point EFFECT_LIB_VAULT at its socket` })
 
   return {
     get: (name) =>
@@ -63,7 +69,7 @@ export const vaultKeyring = (options: VaultOptions = {}): Keyring => {
 }
 
 const heldByVault = (name: string) =>
-  new CredentialsError({ name, reason: "keyring", message: `${name} is in the vault, which would hide a change to the OS keyring: change it with the vault's own commands` })
+  new CredentialsError({ secret: name, reason: "keyring", message: `${name} is in the vault, which would hide a change to the OS keyring: change it with the vault's own commands` })
 
 // The vault first, then `fallback` for what it does not hold, or for everything while no vault runs.
 // A secret the locked vault holds fails rather than falling back, so a stale copy is never read.

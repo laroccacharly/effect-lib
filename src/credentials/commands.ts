@@ -1,4 +1,4 @@
-import { Console, Effect, Option, Redacted, type Terminal } from "effect"
+import { Array as Arr, Console, Effect, Option, Predicate, Redacted, String as Str, type Terminal } from "effect"
 import { Command, Flag, Prompt } from "effect/cli"
 import { CredentialsError, Keyring } from "./keyring.ts"
 import type { Found, SecretEntry } from "./secret.ts"
@@ -23,7 +23,7 @@ const promptMessage = (entry: SecretEntry, stored: boolean) => {
   if (details.length === 0) {
     return entry.label
   }
-  return `${entry.label} (${details.join(", ")})`
+  return `${entry.label} (${Arr.join(details, ", ")})`
 }
 
 // `stored` lets an empty answer keep the value the keyring already has.
@@ -31,7 +31,7 @@ const promptFor = (entry: SecretEntry, stored: boolean) => {
   const options = {
     message: promptMessage(entry, stored),
     validate: (value: string): Effect.Effect<string, string> => {
-      const trimmed = value.trim()
+      const trimmed = Str.trim(value)
       if (trimmed === "" && (entry.optional || stored)) {
         return Effect.succeed("")
       }
@@ -123,12 +123,13 @@ export const login = Effect.fn("credentials.login")(function* login(
 ): Effect.fn.Return<void, CredentialsError | Terminal.QuitError, Prompt.Environment | Keyring> {
   const interactive = options.fromEnv !== true && process.stdin.isTTY
   const actions = yield* Effect.forEach(secrets, (entry) => loginEntry(entry, options, interactive))
-  const missing = secrets.filter((_, index) => actions[index]?._tag === "Missing").map((entry) => entry.name)
-  if (missing.length > 0) {
+  const missingEntries = Arr.filter(Arr.zip(secrets, actions), ([, action]) => Predicate.isTagged(action, "Missing"))
+  const missing = Arr.join(Arr.map(missingEntries, ([entry]) => entry.name), ", ")
+  if (missing !== "") {
     return yield* new CredentialsError({
-      name: missing.join(", "),
+      secret: missing,
       reason: "missing",
-      message: `not set: ${missing.join(", ")}; export them, or run login in a terminal to be prompted`,
+      message: `not set: ${missing}; export them, or run login in a terminal to be prompted`,
     })
   }
 })
@@ -162,7 +163,7 @@ export const generate = Effect.fn("credentials.generate")(function* generate(
   const keyring = yield* Keyring
   const stored = yield* keyring.get(name)
   if (Option.isSome(stored) && options.overwrite !== true) {
-    return yield* new CredentialsError({ name, reason: "exists", message: `${name} is already in the keyring; pass --yes to replace it` })
+    return yield* new CredentialsError({ secret: name, reason: "exists", message: `${name} is already in the keyring; pass --yes to replace it` })
   }
   yield* keyring.set(name, randomKey())
   if (Option.isSome(stored)) {
@@ -176,8 +177,9 @@ export const exists = Effect.fn("credentials.exists")(function* exists(
   name: string
 ): Effect.fn.Return<void, CredentialsError, Keyring> {
   const keyring = yield* Keyring
-  if (Option.isNone(yield* keyring.get(name))) {
-    return yield* new CredentialsError({ name, reason: "missing", message: `${name} is not in the keyring` })
+  const stored = yield* keyring.get(name)
+  if (Option.isNone(stored)) {
+    return yield* new CredentialsError({ secret: name, reason: "missing", message: `${name} is not in the keyring` })
   }
   yield* Console.log(`${name} is in the keyring`)
 })
@@ -189,7 +191,7 @@ const preview = (entry: SecretEntry, text: string) => {
   if (text.length < 16) {
     return "••••"
   }
-  return `${text.slice(0, 4)}…${text.slice(-4)}`
+  return `${Str.takeLeft(text, 4)}…${Str.takeRight(text, 4)}`
 }
 
 const unset = (entry: SecretEntry) => {
@@ -203,18 +205,18 @@ const unset = (entry: SecretEntry) => {
 export const status = Effect.fn("credentials.status")(function* status(
   secrets: ReadonlyArray<SecretEntry>
 ): Effect.fn.Return<void, never, Keyring> {
-  const width = Math.max(...secrets.map((entry) => entry.name.length))
+  const width = Math.max(...Arr.map(secrets, (entry) => entry.name.length))
   for (const entry of secrets) {
     const line = yield* entry.lookup.pipe(
       Effect.map(
         Option.match({
           onNone: () => unset(entry),
-          onSome: ({ source, text }) => `${source.padEnd(7)} ${preview(entry, Redacted.value(text))}`,
+          onSome: ({ source, text }) => `${Str.padEnd(7)(source)} ${preview(entry, Redacted.value(text))}`,
         })
       ),
       Effect.catch((error) => Effect.succeed(`error   ${error.message}`))
     )
-    yield* Console.log(`${entry.name.padEnd(width)}  ${line}`)
+    yield* Console.log(`${Str.padEnd(width)(entry.name)}  ${line}`)
   }
 })
 
@@ -231,7 +233,7 @@ const loginCommand = (secrets: ReadonlyArray<SecretEntry>, description: string) 
 // `auth login | logout | status` for these secrets, plus a top-level `login` shortcut for `auth login`.
 // Spread both into the root command: `Command.withSubcommands([...commands(secrets), ...])`.
 export const commands = (secrets: ReadonlyArray<SecretEntry>) => {
-  const names = secrets.map((entry) => entry.name).join(", ")
+  const names = Arr.join(Arr.map(secrets, (entry) => entry.name), ", ")
   const auth = Command.make("auth").pipe(
     Command.withDescription(`Manage ${names}: environment first, then the OS keyring`),
     Command.withSubcommands([

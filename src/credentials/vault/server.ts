@@ -24,7 +24,7 @@ const answer = Effect.fn("vault.answer")(function* <R>(
   return HttpServerResponse.jsonUnsafe(encodeAnswer(found))
 })
 
-const noSocket = new CredentialsError({ name: "vault", reason: "keyring", message: "no socket for the vault: set XDG_RUNTIME_DIR or EFFECT_LIB_VAULT" })
+const noSocket = new CredentialsError({ secret: "vault", reason: "keyring", message: "no socket for the vault: set XDG_RUNTIME_DIR or EFFECT_LIB_VAULT" })
 
 // Answers GET /secrets/:name with `lookup` on the vault's socket, for as long as the layer lives.
 export const vaultServer = <R>(lookup: (name: string) => Effect.Effect<VaultAnswer, CredentialsError, R>, options: VaultOptions = {}) =>

@@ -1,4 +1,4 @@
-import { Console, Effect, type FileSystem, Option, Redacted } from "effect"
+import { Array as Arr, Console, Effect, type FileSystem, Option, Predicate, Record as Rec, Redacted } from "effect"
 import { Command, Flag } from "effect/cli"
 import type { ChildProcessSpawner } from "effect/process"
 import type { CredentialsError, Keyring } from "../credentials/keyring.ts"
@@ -56,7 +56,7 @@ const resolveSecret = Effect.fnUntraced(function* resolveSecret(secret: AppSecre
 })
 
 const secretsEnvironment = (secrets: ReadonlyArray<AppSecret>) =>
-  Effect.forEach(secrets, resolveSecret).pipe(Effect.map((entries) => Object.fromEntries(entries.flatMap(Option.toArray))))
+  Effect.forEach(secrets, resolveSecret).pipe(Effect.map((entries) => Rec.fromEntries(Arr.getSomes(entries))))
 
 const savedSettings = <S extends Settings>(store: Option.Option<JsonStore<S>>) =>
   Option.match(store, { onNone: () => Effect.succeed({}), onSome: settingsEnvironment })
@@ -81,14 +81,16 @@ const stageArguments = (stage: Option.Option<string>) => Option.match(stage, { o
 
 const planOf = <S extends Settings>(options: DeployOptions<S>): Plan<S> => {
   const secrets = [...options.secrets, ...(options.verification?.secrets ?? [])]
-  const sensitiveNames = new Set(secrets.filter((secret) => secret.sensitive).flatMap((secret) => [secret.name, secret.exportAs]))
+  const sensitive: ReadonlyArray<AppSecret> = Arr.filter(secrets, (secret) => secret.sensitive === true)
+  const sensitiveNames = new Set(Arr.flatMap(sensitive, (secret) => [secret.name, secret.exportAs]))
+  const exported = Arr.map(secrets, (secret) => secret.exportAs)
   return {
     app: options.app,
     secrets,
     verification: Option.fromUndefinedOr(options.verification),
-    boundNames: new Set(secrets.map((secret) => secret.exportAs)),
+    boundNames: new Set(exported),
     sensitiveNames,
-    publicNames: new Set(secrets.map((secret) => secret.exportAs).filter((name) => !sensitiveNames.has(name))),
+    publicNames: new Set(Arr.filter(exported, (name) => !sensitiveNames.has(name))),
     store: Option.map(Option.fromUndefinedOr(options.settings), (schema) => makeJsonStore(settingsPath(options.app), schema)),
     stage: stageArguments(Option.fromUndefinedOr(options.stage)),
     build: Option.fromUndefinedOr(options.build),
@@ -97,9 +99,9 @@ const planOf = <S extends Settings>(options: DeployOptions<S>): Plan<S> => {
 }
 
 const withoutSecrets = (env: Readonly<Record<string, string>>, secretNames: ReadonlySet<string>) =>
-  Object.fromEntries(Object.entries(env).filter(([name]) => !secretNames.has(name)))
+  Rec.filter(env, (_, name) => !secretNames.has(name))
 
-const onlyNamed = (env: Environment, names: ReadonlySet<string>) => Object.fromEntries(Object.entries(env).filter(([name]) => names.has(name)))
+const onlyNamed = (env: Environment, names: ReadonlySet<string>) => Rec.filter(env, (_, name) => names.has(name))
 
 // The build never sees a sensitive secret, even one exported in the shell, and sees the non-sensitive ones with the
 // values alchemy gets, so both agree on, say, the url.
@@ -152,7 +154,7 @@ const deploy = Effect.fn("deploy.run")(function* <S extends Settings>(
   yield* Option.match(plan.verification, { onNone: () => Effect.void, onSome: ({ wait }) => wait({ version }) })
 })
 
-const showPlan = <S extends Settings>(plan: Plan<S>, adopting: boolean): Step => Effect.asVoid(buildThenAlchemy(plan, ["plan", ...adoptArguments(adopting)]))
+const showPlan = <S extends Settings>(plan: Plan<S>, adopting: boolean): Step => buildThenAlchemy(plan, ["plan", ...adoptArguments(adopting)]).pipe(Effect.asVoid)
 
 const check = ({ wait }: Verification): Step => commitVersion().pipe(Effect.flatMap((version) => wait({ version })))
 
@@ -199,15 +201,15 @@ const deployCommand = <S extends Settings>(plan: Plan<S>, credentials: Credentia
 }
 
 const validateOptions = (options: object) => {
-  const removed = ["url", "credentials", "cloudflare", "cloudflareApiToken"].filter((name) => Object.hasOwn(options, name))
+  const removed = Arr.filter(["url", "credentials", "cloudflare", "cloudflareApiToken"], (name) => Predicate.hasProperty(options, name))
   if (removed.length > 0) {
-    throw new TypeError(`Removed deploy options: ${removed.join(", ")}. Use secrets and verification instead, with exportAs on a secret alchemy reads under another name. For Workers, use Deploy.Cloudflare.deploySecrets() and Deploy.Cloudflare.workerHealth(urlName).`)
+    throw new TypeError(`Removed deploy options: ${Arr.join(removed, ", ")}. Use secrets and verification instead, with exportAs on a secret alchemy reads under another name. For Workers, use Deploy.Cloudflare.deploySecrets() and Deploy.Cloudflare.workerHealth(urlName).`)
   }
   // A verifier written for the old API would otherwise lose its secrets silently.
-  if ("verification" in options && typeof options.verification === "object" && options.verification !== null && Object.hasOwn(options.verification, "credentials")) {
+  if (Predicate.hasProperty(options, "verification") && Predicate.hasProperty(options.verification, "credentials")) {
     throw new TypeError("Removed verification option: credentials. Use secrets instead.")
   }
-  if (!("secrets" in options) || !Array.isArray(options.secrets)) {
+  if (!Predicate.hasProperty(options, "secrets") || !Arr.isArray(options.secrets)) {
     throw new TypeError("Declare deploy secrets explicitly: use secrets: [] for none or Deploy.Cloudflare.deploySecrets() for Workers.")
   }
 }

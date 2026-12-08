@@ -1,4 +1,4 @@
-import { Config, Effect, Option } from "effect"
+import { Config, Effect, Option, String as Str } from "effect"
 import { DeployError } from "./process.ts"
 
 /**
@@ -6,14 +6,13 @@ import { DeployError } from "./process.ts"
  * alchemy as DEPLOY_VERSION, and what the Worker's /health must answer after `deploy`. Apps compare against it where
  * DEPLOY_VERSION is unset, such as under `alchemy dev` or in live tests.
  */
-export const commitVersion = (directory: string = process.cwd()): Effect.Effect<string, DeployError> =>
-  Effect.suspend(() => {
-    const described = Bun.spawnSync(["git", "describe", "--always", "--dirty"], { cwd: directory })
-    if (described.exitCode !== 0) {
-      return Effect.fail(new DeployError({ message: `git describe failed in ${directory}: ${described.stderr.toString().trim()}` }))
-    }
-    return Effect.succeed(described.stdout.toString().trim())
-  })
+export const commitVersion = Effect.fn("deploy.commitVersion")(function* (directory: string = process.cwd()): Effect.fn.Return<string, DeployError> {
+  const described = yield* Effect.sync(() => Bun.spawnSync(["git", "describe", "--always", "--dirty"], { cwd: directory }))
+  if (described.exitCode !== 0) {
+    return yield* new DeployError({ message: `git describe failed in ${directory}: ${Str.trim(described.stderr.toString())}` })
+  }
+  return Str.trim(described.stdout.toString())
+})
 
 /**
  * The version a Worker answers on /health, for its props' `env`: DEPLOY_VERSION, which `deploy` sets and the Worker reads
@@ -22,5 +21,5 @@ export const commitVersion = (directory: string = process.cwd()): Effect.Effect<
  */
 export const workerVersion = Effect.fnUntraced(function* workerVersion(directory: string) {
   const deployed = yield* Config.option(Config.String("DEPLOY_VERSION"))
-  return yield* Option.match(deployed, { onNone: () => Effect.orDie(commitVersion(directory)), onSome: Effect.succeed })
+  return yield* Option.match(deployed, { onNone: () => commitVersion(directory).pipe(Effect.orDie), onSome: Effect.succeed })
 })

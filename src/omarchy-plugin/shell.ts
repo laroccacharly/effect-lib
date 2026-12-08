@@ -1,6 +1,6 @@
 // The stock `omarchy` and `omarchy-shell` commands, which do the actual enabling and discovery.
 
-import { Effect, Option, Schedule, Schema } from "effect"
+import { Array as Arr, Effect, Option, Schedule, Schema, String as Str } from "effect"
 import { ChildProcess, type ChildProcessSpawner } from "effect/process"
 import { runToEnd } from "../shared/process.ts"
 import { OmarchyPluginError } from "./error.ts"
@@ -14,7 +14,7 @@ export interface ShellPlugin {
 
 const ShellPlugins = Schema.fromJsonString(Schema.Array(Schema.Struct({ id: Schema.String, enabled: Schema.Boolean })))
 
-const commandLine = (command: string, args: readonly string[]) => [command, ...args].join(" ")
+const commandLine = (command: string, args: readonly string[]) => Arr.join([command, ...args], " ")
 
 const run = (command: string, args: readonly string[]) =>
   runToEnd(ChildProcess.make(command, args, { stdout: "pipe", stderr: "pipe" })).pipe(
@@ -23,10 +23,11 @@ const run = (command: string, args: readonly string[]) =>
 
 const failure = (command: string, args: readonly string[], code: number, stderr: string) => {
   const message = `${commandLine(command, args)} failed (exit ${code})`
-  if (!stderr.trim()) {
+  const details = Str.trim(stderr)
+  if (details === "") {
     return new OmarchyPluginError({ message })
   }
-  return new OmarchyPluginError({ message: `${message}:\n${stderr.trim()}` })
+  return new OmarchyPluginError({ message: `${message}:\n${details}` })
 }
 
 // The trimmed stdout; fails on a non-zero exit.
@@ -35,7 +36,7 @@ const runOrFail = Effect.fnUntraced(function* runOrFail(command: string, args: r
   if (code !== 0) {
     return yield* failure(command, args, code, stderr)
   }
-  return stdout.trim()
+  return Str.trim(stdout)
 })
 
 // Discovery and restarts finish after their command returns, so the result is polled for.
@@ -43,7 +44,7 @@ const pollUntilTrue = (check: Effect.Effect<boolean, OmarchyPluginError, Spawner
   check.pipe(Effect.repeat({ schedule: Schedule.spaced(spacing), times: attempts, until: (done) => done }))
 
 export const isShellRunning: Effect.Effect<boolean, never, Spawner> = run("omarchy-shell", ["shell", "ping"]).pipe(
-  Effect.map(({ stdout, code }) => code === 0 && stdout.trim() === "ok"),
+  Effect.map(({ stdout, code }) => code === 0 && Str.trim(stdout) === "ok"),
   Effect.orElseSucceed(() => false)
 )
 
@@ -56,8 +57,10 @@ export const requireShell: Effect.Effect<void, OmarchyPluginError, Spawner> = Ef
 // Every plugin the running shell knows about, keyed by id.
 export const listPlugins: Effect.Effect<ReadonlyMap<string, ShellPlugin>, OmarchyPluginError, Spawner> = runOrFail("omarchy-shell", ["shell", "listPlugins"]).pipe(
   Effect.flatMap((stdout) => Schema.decodeEffect(ShellPlugins)(stdout || "[]")),
-  Effect.mapError((cause) => new OmarchyPluginError({ message: `could not list the shell's plugins: ${cause.message}` })),
-  Effect.map((plugins) => new Map(plugins.map((plugin) => [plugin.id, plugin])))
+  Effect.mapBoth({
+    onFailure: (cause) => new OmarchyPluginError({ message: `could not list the shell's plugins: ${cause.message}` }),
+    onSuccess: (plugins) => new Map(Arr.map(plugins, (plugin) => [plugin.id, plugin])),
+  })
 )
 
 export const isEnabled = (id: string) => listPlugins.pipe(Effect.map((plugins) => plugins.get(id)?.enabled === true))

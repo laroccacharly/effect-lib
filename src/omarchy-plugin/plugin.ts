@@ -131,7 +131,7 @@ export const uninstall = Effect.fn("uninstall")(function* uninstall(
   if (unlinked) {
     yield* removeLink(plugin)
     yield* Effect.logInfo(`Removed ${plugin.link}`)
-    yield* Shell.rescanUntil(Effect.map(Shell.isDiscovered(plugin.id), (discovered) => !discovered))
+    yield* Shell.rescanUntil(Shell.isDiscovered(plugin.id).pipe(Effect.map((discovered) => !discovered)))
   }
   yield* Effect.logInfo(uninstalledMessage(plugin, disabled || unlinked))
   return { plugin, disabled, unlinked }

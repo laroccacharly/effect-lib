@@ -1,8 +1,8 @@
-import { Effect, Option, Schema } from "effect"
+import { Array as Arr, Effect, Option, Record as Rec, Schema, String as Str } from "effect"
 import { ChildProcess, type ChildProcessSpawner } from "effect/process"
 import { runToEnd } from "../shared/process.ts"
 
-export class TailscaleError extends Schema.TaggedError<TailscaleError>()("TailscaleError", {
+export class TailscaleError extends Schema.TaggedError<TailscaleError, { readonly brand: unique symbol }>()("TailscaleError", {
   message: Schema.String,
 }) {}
 
@@ -31,7 +31,7 @@ type ServeStatus = typeof ServeStatusJson.Type
 
 type Spawner = ChildProcessSpawner.ChildProcessSpawner
 
-const commandLine = (args: readonly string[]) => `tailscale ${args.join(" ")}`
+const commandLine = (args: readonly string[]) => `tailscale ${Arr.join(args, " ")}`
 
 // Runs tailscale and returns its stdout; fails on a non-zero exit.
 const tailscale = Effect.fn("tailscale")(function* tailscale(args: readonly string[]): Effect.fn.Return<string, TailscaleError, Spawner> {
@@ -39,7 +39,7 @@ const tailscale = Effect.fn("tailscale")(function* tailscale(args: readonly stri
     Effect.mapError((cause) => new TailscaleError({ message: `could not run ${commandLine(args)}: ${String(cause)}` }))
   )
   if (code !== 0) {
-    return yield* new TailscaleError({ message: `${commandLine(args)} exited with ${code}: ${(stderr || stdout).trim()}` })
+    return yield* new TailscaleError({ message: `${commandLine(args)} exited with ${code}: ${Str.trim(stderr || stdout)}` })
   }
   return stdout
 })
@@ -53,12 +53,15 @@ const decodeOutput = <A>(schema: Schema.Decoder<A>, args: readonly string[]) =>
 const serverTarget = (serverPort: number) => `http://127.0.0.1:${serverPort}`
 
 // What the HTTPS port serves at `/`, like http://127.0.0.1:3000; none when the port is free.
+// The port of a `host:port` key.
+const portOf = (hostPort: string) => Number(Option.getOrElse(Arr.last(Str.split(hostPort, ":")), () => ""))
+
 const targetOn = (serveStatus: ServeStatus, tailscalePort: number): Option.Option<string> => {
-  const web = Object.entries(serveStatus.Web ?? {}).find(([hostPort]) => hostPort.endsWith(`:${tailscalePort}`))
-  if (web !== undefined) {
-    return Option.some(web[1].Handlers?.["/"]?.Proxy ?? "something other than a proxy")
+  const web = Arr.findFirst(Rec.toEntries(serveStatus.Web ?? {}), ([hostPort]) => Str.endsWith(`:${tailscalePort}`)(hostPort))
+  if (Option.isSome(web)) {
+    return Option.some(web.value[1].Handlers?.["/"]?.Proxy ?? "something other than a proxy")
   }
-  if (Object.hasOwn(serveStatus.TCP ?? {}, `${tailscalePort}`)) {
+  if (Rec.has(serveStatus.TCP ?? {}, `${tailscalePort}`)) {
     return Option.some("a TCP forward")
   }
   return Option.none()
@@ -66,15 +69,15 @@ const targetOn = (serveStatus: ServeStatus, tailscalePort: number): Option.Optio
 
 // The HTTPS ports with a mapping, web or TCP.
 const takenPorts = (serveStatus: ServeStatus): ReadonlySet<number> =>
-  new Set([...Object.keys(serveStatus.TCP ?? {}), ...Object.keys(serveStatus.Web ?? {}).map((hostPort) => hostPort.split(":").at(-1) ?? "")].map(Number))
+  new Set([...Arr.map(Rec.keys(serveStatus.TCP ?? {}), Number), ...Arr.map(Rec.keys(serveStatus.Web ?? {}), portOf)])
 
 // Where serveOnFreePort starts looking, above the ports apps pick by hand: 443, 8443 and the ones right after it.
 export const firstAutomaticPort = 8460
 
 // The HTTPS port already proxying to the server, so serving it again keeps its URL.
 const portServing = (serveStatus: ServeStatus, serverPort: number): Option.Option<number> => {
-  const web = Object.entries(serveStatus.Web ?? {}).find(([, config]) => config.Handlers?.["/"]?.Proxy === serverTarget(serverPort))
-  return Option.map(Option.fromUndefinedOr(web), ([hostPort]) => Number(hostPort.split(":").at(-1)))
+  const web = Arr.findFirst(Rec.toEntries(serveStatus.Web ?? {}), ([, config]) => config.Handlers?.["/"]?.Proxy === serverTarget(serverPort))
+  return Option.map(web, ([hostPort]) => portOf(hostPort))
 }
 
 // The first HTTPS port from firstAutomaticPort up without a mapping.
@@ -90,14 +93,14 @@ const firstFreePort = (serveStatus: ServeStatus): Option.Option<number> => {
 
 // The public HTTPS URL for a tailnet DNS name, without the port when it is 443.
 export const urlFromDnsName = (dnsName: string, tailscalePort: number): string => {
-  const host = dnsName.replace(/\.$/u, "")
+  const host = Str.replace(/\.$/u, "")(dnsName)
   if (tailscalePort === 443) {
     return `https://${host}`
   }
   return `https://${host}:${tailscalePort}`
 }
 
-const readServeStatus = Effect.suspend(() => decodeOutput(ServeStatusJson, ["serve", "status", "--json"]))
+const readServeStatus = decodeOutput(ServeStatusJson, ["serve", "status", "--json"])
 
 const servedTarget = (tailscalePort: number) => readServeStatus.pipe(Effect.map((serveStatus) => targetOn(serveStatus, tailscalePort)))
 
@@ -119,7 +122,8 @@ export const serve = Effect.fn("serve")(function* serve(ports: Ports): Effect.fn
 
 // Stops publishing the HTTPS port, leaving the others alone; a no-op when nothing is served on it, since `serve ... off` would fail.
 export const unserve = Effect.fn("unserve")(function* unserve(tailscalePort: number): Effect.fn.Return<void, TailscaleError, Spawner> {
-  if (Option.isNone(yield* servedTarget(tailscalePort))) {
+  const target = yield* servedTarget(tailscalePort)
+  if (Option.isNone(target)) {
     return
   }
   yield* tailscale(["serve", `--https=${tailscalePort}`, "off"])
@@ -158,10 +162,10 @@ export const unserveIfOurs = Effect.fn("unserveIfOurs")(function* unserveIfOurs(
 })
 
 // The output of `tailscale status`, which fails when tailscale is stopped or logged out.
-export const status: Effect.Effect<string, TailscaleError, Spawner> = Effect.suspend(() => tailscale(["status"]))
+export const status: Effect.Effect<string, TailscaleError, Spawner> = tailscale(["status"])
 
 // The output of `tailscale serve status`, every HTTPS port this machine publishes.
-export const serveStatus: Effect.Effect<string, TailscaleError, Spawner> = Effect.suspend(() => tailscale(["serve", "status"]))
+export const serveStatus: Effect.Effect<string, TailscaleError, Spawner> = tailscale(["serve", "status"])
 
 // The URL the tailnet reaches the HTTPS port at, like https://pi.tailnet.ts.net:8443.
 export const publicUrl = Effect.fn("publicUrl")(function* publicUrl(
@@ -172,4 +176,4 @@ export const publicUrl = Effect.fn("publicUrl")(function* publicUrl(
 })
 
 // The URL, or none while tailscale is stopped or logged out, for a health endpoint or a status line that must not fail.
-export const tailnetUrl = (tailscalePort: number): Effect.Effect<Option.Option<string>, never, Spawner> => Effect.option(publicUrl(tailscalePort))
+export const tailnetUrl = (tailscalePort: number): Effect.Effect<Option.Option<string>, never, Spawner> => publicUrl(tailscalePort).pipe(Effect.option)

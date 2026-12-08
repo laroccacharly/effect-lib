@@ -1,13 +1,13 @@
-import { delimiter, dirname, isAbsolute, join, sep } from "node:path"
-import { Effect, FileSystem, Schema } from "effect"
+import { Array as Arr, Config, Effect, FileSystem, Option, Schema, String as Str } from "effect"
 import { ChildProcess, type ChildProcessSpawner } from "effect/process"
 import { runToEnd } from "../shared/process.ts"
 import type { TailscaleError } from "../tailscale/tailscale.ts"
-import type { ServiceConfig } from "./schema.ts"
+import { bunCandidates, isAbsolutePath, unitDirectory } from "./paths.ts"
+import { deprecatedScript, type ServiceConfig } from "./schema.ts"
 import { logServiceUrls, publishOnTailnet, unpublishFromTailnet } from "./tailnet.ts"
 import { execStart, startsAtLogin, unitFile, unitName, unitPath } from "./unit.ts"
 
-export class SystemdServiceError extends Schema.TaggedError<SystemdServiceError>()("SystemdServiceError", {
+export class SystemdServiceError extends Schema.TaggedError<SystemdServiceError, { readonly brand: unique symbol }>()("SystemdServiceError", {
   message: Schema.String,
 }) {}
 
@@ -24,7 +24,7 @@ const systemctl = Effect.fn("systemctl")(function* systemctl(
     Effect.mapError((cause) => new SystemdServiceError({ message: `could not run systemctl: ${cause.message}` }))
   )
   if (!inherit && code !== 0) {
-    return yield* new SystemdServiceError({ message: stderr.trim() || `systemctl --user ${args.join(" ")} exited with ${code}` })
+    return yield* new SystemdServiceError({ message: Str.trim(stderr) || `systemctl --user ${Arr.join(args, " ")} exited with ${code}` })
   }
   return code
 })
@@ -36,21 +36,18 @@ export const isInstalled = Effect.fn("isInstalled")(function* isInstalled<E, R>(
   return yield* fs.exists(unitPath(config)).pipe(Effect.mapError((cause) => new SystemdServiceError({ message: cause.message })))
 })
 
-// A segment like 1.4.2, bun-1.4.2, v1 or 1: the path is one installed version of bun,
-// which an upgrade removes (mise, asdf, Homebrew's Cellar, nix).
-const isVersioned = (path: string) => path.split(sep).some((segment) => /\d+\.\d+/u.test(segment) || /^v?\d+$/u.test(segment))
-
 // The first `bun` on `searchPath` that is not inside a versioned install, like a mise shim, a `latest`
 // symlink or /usr/bin/bun, so the unit keeps working after bun is upgraded.
+// `searchPath` defaults to $PATH.
 export const stableBun = Effect.fn("stableBun")(function* stableBun(
-  searchPath = process.env["PATH"] ?? ""
+  searchPath?: string
 ): Effect.fn.Return<string, SystemdServiceError, FileSystem.FileSystem> {
   const fs = yield* FileSystem.FileSystem
-  for (const directory of searchPath.split(delimiter)) {
-    const candidate = join(directory, "bun")
-    if (!isAbsolute(directory) || isVersioned(candidate)) {
-      continue
-    }
+  const path = yield* Option.match(Option.fromUndefinedOr(searchPath), {
+    onNone: () => Config.String("PATH").pipe(Config.withDefault(""), Effect.orElseSucceed(() => "")),
+    onSome: Effect.succeed,
+  })
+  for (const candidate of bunCandidates(path)) {
     const isFile = yield* fs.stat(candidate).pipe(
       Effect.map((info) => info.type === "File"),
       Effect.orElseSucceed(() => false)
@@ -66,17 +63,18 @@ export const stableBun = Effect.fn("stableBun")(function* stableBun(
 
 // Exactly one of run and the deprecated script.
 const validateConfig = <E, R>(config: ServiceConfig<E, R>): Effect.Effect<void, SystemdServiceError> => {
-  if (config.run !== undefined && config.script !== undefined) {
+  const script = deprecatedScript(config)
+  if (config.run !== undefined && Option.isSome(script)) {
     return Effect.fail(new SystemdServiceError({ message: "pass run or the deprecated script, not both" }))
   }
-  if (config.run === undefined && config.script === undefined) {
+  if (config.run === undefined && Option.isNone(script)) {
     return Effect.fail(new SystemdServiceError({ message: "pass run, the Effect the service runs" }))
   }
   if (config.tailscalePort !== undefined && config.port === undefined) {
     return Effect.fail(new SystemdServiceError({ message: "tailscalePort needs port, the server port it publishes" }))
   }
-  if (config.script !== undefined && !isAbsolute(config.script)) {
-    return Effect.fail(new SystemdServiceError({ message: `script must be an absolute path, got ${config.script}` }))
+  if (Option.isSome(script) && !isAbsolutePath(script.value[0])) {
+    return Effect.fail(new SystemdServiceError({ message: `script must be an absolute path, got ${script.value[0]}` }))
   }
   return Effect.void
 }
@@ -87,7 +85,7 @@ const writeUnit = Effect.fn("writeUnit")(function* writeUnit<E, R>(
   const fs = yield* FileSystem.FileSystem
   const path = unitPath(config)
   const bun = yield* stableBun()
-  yield* fs.makeDirectory(dirname(path), { recursive: true }).pipe(
+  yield* fs.makeDirectory(unitDirectory(path), { recursive: true }).pipe(
     Effect.andThen(fs.writeFileString(path, unitFile(config, execStart(config, bun, Bun.main)))),
     Effect.mapError((cause) => new SystemdServiceError({ message: `could not write ${path}: ${cause.message}` }))
   )

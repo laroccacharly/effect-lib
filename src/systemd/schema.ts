@@ -1,4 +1,4 @@
-import type { Effect } from "effect"
+import { type Effect, Option } from "effect"
 
 export type Restart = "no" | "always" | "on-success" | "on-failure" | "on-abnormal" | "on-abort" | "on-watchdog"
 
@@ -39,3 +39,8 @@ export interface ServiceConfig<E = never, R = never> {
     readonly install?: Readonly<Record<string, string>>
   }
 }
+
+// The deprecated script and its arguments, which the library still honors until consumers pass run.
+export const deprecatedScript = <E, R>(config: ServiceConfig<E, R>): Option.Option<readonly [string, ReadonlyArray<string>]> =>
+  // oxlint-disable-next-line typescript/no-deprecated -- the one place the library reads its own deprecated option
+  Option.map(Option.fromUndefinedOr(config.script), (script) => [script, config.args ?? []] as const)

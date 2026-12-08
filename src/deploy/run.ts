@@ -1,5 +1,5 @@
 import { BunRuntime, BunServices } from "@effect/platform-bun"
-import { Effect, Layer } from "effect"
+import { Effect } from "effect"
 import { Command } from "effect/cli"
 import { defaultKeyring } from "../credentials/vault/client.ts"
 import { type DeployOptions, make, reportFailure } from "./make.ts"
@@ -10,7 +10,7 @@ export const run = <S extends Settings>(options: DeployOptions<S>, { version }: 
   const deploy = make(options)
   Command.run(deploy.command, { version }).pipe(
     Effect.catchTags({ DeployError: reportFailure, CredentialsError: reportFailure, JsonStoreError: reportFailure }),
-    Effect.provide(Layer.mergeAll(BunServices.layer, deploy.credentials.layer(defaultKeyring()))),
+    Effect.provide([BunServices.layer, deploy.credentials.layer(defaultKeyring())]),
     BunRuntime.runMain
   )
 }

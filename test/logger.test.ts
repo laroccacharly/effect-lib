@@ -1,156 +1,237 @@
 import { expect, spyOn, test } from "bun:test"
-import { appendFile, mkdir, mkdtemp, readFile, stat, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
-import { BunServices } from "@effect/platform-bun"
-import { Cause, Effect, Fiber, Layer } from "effect"
+import { Array as Arr, Cause, DateTime, Effect, Exit, Fiber, FileSystem, Path, Schema, String as Str } from "effect"
 import { Command } from "effect/cli"
-import { layer, logsCommand, path } from "../src/logger/index.ts"
+import { layer, logsCommand, path, withLogger } from "../src/logger/index.ts"
+import { runTest } from "./harness.ts"
 
-const temporaryOptions = async () => ({ name: "app", directory: join(await mkdtemp(join(tmpdir(), "logger-")), "nested", "logs"), console: false })
+class CliFailure extends Schema.TaggedError<CliFailure, { readonly brand: unique symbol }>()("CliFailure", { message: Schema.String }) {}
 
-const run = <A, E>(effect: Effect.Effect<A, E, BunServices.BunServices>) => Effect.runPromise(Effect.provide(effect, BunServices.layer))
-
-const cli = (options: Awaited<ReturnType<typeof temporaryOptions>>, args: ReadonlyArray<string>) => Command.runWith(logsCommand(options), { version: "0.0.0" })(args)
-
-const captureLogs = async <A>(action: () => Promise<A>) => {
-  const lines: string[] = []
-  const log = spyOn(console, "log").mockImplementation((line: string) => lines.push(line))
-  try {
-    await action()
-  } finally {
-    log.mockRestore()
-  }
-  return lines.join("\n")
+interface Options {
+  readonly name: string
+  readonly directory: string
+  readonly console: boolean
 }
+
+// Logs in a directory that does not exist yet, under a fresh one.
+const temporaryOptions = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem
+  const paths = yield* Path.Path
+  const root = yield* fs.makeTempDirectoryScoped({ prefix: "logger-" })
+  const options: Options = { name: "app", directory: paths.join(root, "nested", "logs"), console: false }
+  return options
+})
+
+const cli = (options: Options, args: ReadonlyArray<string>) => Command.runWith(logsCommand(options), { version: "0.0.0" })(args)
+
+// What `effect` prints with console.log, one line per call.
+const captureLogs = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.acquireUseRelease(
+    Effect.sync(() => {
+      const lines: string[] = []
+      const log = spyOn(console, "log").mockImplementation((line: string) => lines.push(line))
+      return { lines, log }
+    }),
+    ({ lines }) => effect.pipe(Effect.map(() => Arr.join(lines, "\n"))),
+    ({ log }) => Effect.sync(() => log.mockRestore())
+  )
+
+const Entry = Schema.fromJsonString(
+  Schema.Struct({
+    level: Schema.String,
+    message: Schema.Json,
+    annotations: Schema.optional(Schema.Record(Schema.String, Schema.Json)),
+  })
+)
+const decodeEntry = Schema.decodeEffect(Entry)
+
+// The entries in a file of JSON lines, in order.
+const entriesIn = (text: string) => Effect.forEach(Str.split(Str.trimEnd(text), "\n"), (line) => decodeEntry(line))
+
+const encodeLine = Schema.encodeEffect(Schema.fromJsonString(Schema.Record(Schema.String, Schema.String)))
+
+// A log line as the layer writes it, stamped now.
+const logLine = Effect.fn("logger.test.logLine")(function* (fields: Readonly<Record<string, string>>) {
+  const now = yield* DateTime.now
+  return yield* encodeLine({ timestamp: DateTime.formatIso(now), ...fields })
+})
 
 // Writes three entries through the layer, like an app would.
-const writeEntries = async (options: Awaited<ReturnType<typeof temporaryOptions>>) => {
-  const program = Effect.gen(function* () {
-    yield* Effect.logInfo("started").pipe(Effect.annotateLogs({ port: 3000 }))
-    yield* Effect.logWarning("slow request")
-    yield* Effect.logError("failed", Cause.fail(new Error("boom")))
-  })
-  await run(program.pipe(Effect.provide(layer(options))))
-}
-
-test("appends JSON lines to <directory>/<name>.log, creating the directory", async () => {
-  const options = await temporaryOptions()
-  const program = Effect.gen(function* () {
-    yield* Effect.logInfo("started").pipe(Effect.annotateLogs({ port: 3000 }))
-    yield* Effect.logError("failed")
-  })
-  const runOnce = () => Effect.runPromise(program.pipe(Effect.provide(layer(options).pipe(Layer.provide(BunServices.layer)))))
-  await runOnce()
-  await runOnce()
-
-  expect(path(options)).toBe(join(options.directory, "app.log"))
-  const lines = (await readFile(path(options), "utf8")).trimEnd().split("\n").map((line) => JSON.parse(line))
-  expect(lines.map((line) => [line.level, line.message])).toEqual([
-    ["INFO", "started"],
-    ["ERROR", "failed"],
-    ["INFO", "started"],
-    ["ERROR", "failed"],
-  ])
-  expect(lines[0].annotations).toEqual({ port: 3000 })
-  expect((await stat(options.directory)).mode & 0o777).toBe(0o700)
-  expect((await stat(path(options))).mode & 0o777).toBe(0o600)
+const threeEntries = Effect.gen(function* () {
+  yield* Effect.logInfo("started").pipe(Effect.annotateLogs({ port: 3000 }))
+  yield* Effect.logWarning("slow request")
+  yield* Effect.logError("failed", Cause.fail(new Error("boom")))
 })
 
-test("defaults to $XDG_STATE_HOME/<name>/<name>.log", () => {
-  const previous = process.env.XDG_STATE_HOME
-  process.env.XDG_STATE_HOME = "/state"
-  try {
-    expect(path({ name: "app" })).toBe("/state/app/app.log")
-  } finally {
-    if (previous === undefined) delete process.env.XDG_STATE_HOME
-    else process.env.XDG_STATE_HOME = previous
-  }
-})
+const writeEntries = (options: Options) => threeEntries.pipe(Effect.provide(layer(options)))
 
-test("logs show prints the last entries, filtered by level or text, pretty or as JSON", async () => {
-  const options = await temporaryOptions()
-  expect(await captureLogs(() => run(cli(options, ["show"])))).toBe(`${path(options)} does not exist yet`)
-  await writeEntries(options)
-
-  const all = (await captureLogs(() => run(cli(options, ["show"])))).split("\n")
-  expect(all[0]).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3} INFO  started port=3000$/u)
-  expect(all[1]).toEndWith("WARN  slow request")
-  expect(all[2]).toEndWith("ERROR failed")
-  expect(all[3]).toContain("  Error: boom")
-
-  const last = await captureLogs(() => run(cli(options, ["show", "-n", "1", "--json"])))
-  expect(JSON.parse(last)).toMatchObject({ level: "ERROR", message: "failed" })
-  const warnings = await captureLogs(() => run(cli(options, ["show", "--level", "warn", "--json"])))
-  expect(warnings.split("\n").map((line) => JSON.parse(line).message)).toEqual(["slow request", "failed"])
-  expect(await captureLogs(() => run(cli(options, ["show", "--grep", "SLOW"])))).toEndWith("WARN  slow request")
-})
-
-test("logs show --follow prints entries appended after it started", async () => {
-  const options = await temporaryOptions()
-  await writeEntries(options)
-  const output = await captureLogs(() =>
-    run(
-      Effect.gen(function* () {
-        const fiber = yield* Effect.forkChild(cli(options, ["show", "-n", "0", "--follow"]))
-        yield* Effect.sleep("100 millis")
-        yield* Effect.promise(() => appendFile(path(options), `${JSON.stringify({ level: "INFO", timestamp: new Date().toISOString(), message: "later" })}\n`))
-        yield* Effect.sleep("700 millis")
-        yield* Fiber.interrupt(fiber)
-      })
-    )
+// Runs the follow command, appends `text` to the log once it started, and returns what it printed meanwhile.
+const followWhileAppending = (options: Options, args: ReadonlyArray<string>, text: string) =>
+  captureLogs(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const fiber = yield* Effect.forkChild(cli(options, args))
+      yield* Effect.sleep("100 millis")
+      yield* fs.writeFileString(path(options), text, { flag: "a" })
+      yield* Effect.sleep("700 millis")
+      yield* Fiber.interrupt(fiber)
+    })
   )
-  expect(output).toEndWith("INFO  later")
-  expect(output).not.toContain("started")
-})
 
-test("logs path prints the file, and logs clear empties it", async () => {
-  const options = await temporaryOptions()
-  expect(await captureLogs(() => run(cli(options, ["path"])))).toBe(path(options))
-  await writeEntries(options)
-  expect(await captureLogs(() => run(cli(options, ["clear"])))).toBe(`Cleared ${path(options)}`)
-  expect(await readFile(path(options), "utf8")).toBe("")
-})
+const modeOf = (file: string) => FileSystem.FileSystem.use((fs) => fs.stat(file)).pipe(Effect.map((info) => info.mode & 0o777))
 
-test("logs show reads a log larger than its read chunk from the end", async () => {
-  const options = await temporaryOptions()
-  await mkdir(options.directory, { recursive: true })
-  const levels = ["INFO", "ERROR"]
-  const line = (index: number) => JSON.stringify({ level: levels[index % 2], timestamp: new Date().toISOString(), message: `entry ${index}`, padding: "x".repeat(100) })
-  const count = 3000
-  await writeFile(path(options), `${Array.from({ length: count }, (_, index) => line(index)).join("\n")}\n{"level":"INFO","mess`)
-  const output = await captureLogs(() => run(cli(options, ["show", "-n", "1200", "--level", "error", "--json"])))
-  const messages = output.split("\n").map((entry) => JSON.parse(entry).message)
-  expect(messages).toEqual(Array.from({ length: 1200 }, (_, index) => `entry ${count - 2400 + index * 2 + 1}`))
-})
-
-test("logs show --follow leaves an entry still being written until it is complete", async () => {
-  const options = await temporaryOptions()
-  await mkdir(options.directory, { recursive: true })
-  const entry = JSON.stringify({ level: "INFO", timestamp: new Date().toISOString(), message: "x".repeat(100_000) })
-  await writeFile(path(options), entry.slice(0, 80_000))
-  const output = await captureLogs(() =>
-    run(
-      Effect.gen(function* () {
-        const fiber = yield* Effect.forkChild(cli(options, ["show", "--follow", "--json"]))
-        yield* Effect.sleep("100 millis")
-        yield* Effect.promise(() => appendFile(path(options), `${entry.slice(80_000)}\n`))
-        yield* Effect.sleep("700 millis")
-        yield* Fiber.interrupt(fiber)
+test("appends JSON lines to <directory>/<name>.log, creating the directory", () =>
+  runTest(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const paths = yield* Path.Path
+      const options = yield* temporaryOptions
+      const program = Effect.gen(function* () {
+        yield* Effect.logInfo("started").pipe(Effect.annotateLogs({ port: 3000 }))
+        yield* Effect.logError("failed")
       })
-    )
-  )
-  expect(output).toBe(entry)
-})
+      const runOnce = program.pipe(Effect.provide(layer(options)))
+      yield* runOnce
+      yield* runOnce
 
-test("withLogger flushes failures and preserves the original cause", async () => {
-  const { withLogger } = await import("../src/logger/index.ts")
-  const options = await temporaryOptions()
-  const error = new Error("cli-failure-check")
-  const exit = await Effect.runPromiseExit(withLogger(Effect.fail(error), options))
-  expect(exit._tag).toBe("Failure")
-  const entries = (await readFile(path(options), "utf8")).trim().split("\n").map((line) => JSON.parse(line))
-  expect(entries).toHaveLength(1)
-  expect(entries[0].level).toBe("ERROR")
-  expect(JSON.stringify(entries[0])).toContain("cli-failure-check")
-})
+      expect(path(options)).toBe(paths.join(options.directory, "app.log"))
+      const text = yield* fs.readFileString(path(options))
+      const lines = yield* entriesIn(text)
+      expect(Arr.map(lines, (line) => [line.level, line.message])).toEqual([
+        ["INFO", "started"],
+        ["ERROR", "failed"],
+        ["INFO", "started"],
+        ["ERROR", "failed"],
+      ])
+      expect(lines[0]?.annotations).toEqual({ port: 3000 })
+      const modes = yield* Effect.all([modeOf(options.directory), modeOf(path(options))])
+      expect(modes).toEqual([0o700, 0o600])
+    })
+  ))
+
+test("defaults to $XDG_STATE_HOME/<name>/<name>.log", () =>
+  runTest(
+    Effect.gen(function* () {
+      // path reads the process's environment, like the paths of every module.
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          // oxlint-disable-next-line effecttsgo/process-env-in-effect -- the default comes from the real environment
+          const previous = process.env["XDG_STATE_HOME"]
+          // oxlint-disable-next-line effecttsgo/process-env-in-effect -- the default comes from the real environment
+          process.env["XDG_STATE_HOME"] = "/state"
+          return previous
+        }),
+        (previous) =>
+          Effect.sync(() => {
+            if (previous === undefined) {
+              // oxlint-disable-next-line effecttsgo/process-env-in-effect -- restores it
+              delete process.env["XDG_STATE_HOME"]
+              return
+            }
+            // oxlint-disable-next-line effecttsgo/process-env-in-effect -- restores it
+            process.env["XDG_STATE_HOME"] = previous
+          })
+      )
+      expect(path({ name: "app" })).toBe("/state/app/app.log")
+    })
+  ))
+
+test("logs show prints the last entries, filtered by level or text, pretty or as JSON", () =>
+  runTest(
+    Effect.gen(function* () {
+      const options = yield* temporaryOptions
+      const before = yield* captureLogs(cli(options, ["show"]))
+      expect(before).toBe(`${path(options)} does not exist yet`)
+      yield* writeEntries(options)
+
+      const shown = yield* captureLogs(cli(options, ["show"]))
+      const all = Str.split(shown, "\n")
+      expect(all[0]).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3} INFO  started port=3000$/u)
+      expect(all[1]).toEndWith("WARN  slow request")
+      expect(all[2]).toEndWith("ERROR failed")
+      expect(all[3]).toContain("  Error: boom")
+
+      const last = yield* captureLogs(cli(options, ["show", "-n", "1", "--json"]))
+      const lastEntry = yield* decodeEntry(last)
+      expect(lastEntry).toMatchObject({ level: "ERROR", message: "failed" })
+      const warnings = yield* captureLogs(cli(options, ["show", "--level", "warn", "--json"]))
+      const warningEntries = yield* entriesIn(warnings)
+      expect(Arr.map(warningEntries, (entry) => entry.message)).toEqual(["slow request", "failed"])
+      const grepped = yield* captureLogs(cli(options, ["show", "--grep", "SLOW"]))
+      expect(grepped).toEndWith("WARN  slow request")
+    })
+  ))
+
+test("logs show --follow prints entries appended after it started", () =>
+  runTest(
+    Effect.gen(function* () {
+      const options = yield* temporaryOptions
+      yield* writeEntries(options)
+      const later = yield* logLine({ level: "INFO", message: "later" })
+      const output = yield* followWhileAppending(options, ["show", "-n", "0", "--follow"], `${later}\n`)
+      expect(output).toEndWith("INFO  later")
+      expect(output).not.toContain("started")
+    })
+  ))
+
+test("logs path prints the file, and logs clear empties it", () =>
+  runTest(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const options = yield* temporaryOptions
+      const printed = yield* captureLogs(cli(options, ["path"]))
+      expect(printed).toBe(path(options))
+      yield* writeEntries(options)
+      const cleared = yield* captureLogs(cli(options, ["clear"]))
+      expect(cleared).toBe(`Cleared ${path(options)}`)
+      const text = yield* fs.readFileString(path(options))
+      expect(text).toBe("")
+    })
+  ))
+
+test("logs show reads a log larger than its read chunk from the end", () =>
+  runTest(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const options = yield* temporaryOptions
+      yield* fs.makeDirectory(options.directory, { recursive: true })
+      const levels = ["INFO", "ERROR"]
+      const count = 3000
+      const lines = yield* Effect.forEach(Arr.range(0, count - 1), (index) =>
+        logLine({ level: levels[index % 2] ?? "INFO", message: `entry ${index}`, padding: Str.repeat(100)("x") })
+      )
+      yield* fs.writeFileString(path(options), `${Arr.join(lines, "\n")}\n{"level":"INFO","mess`)
+
+      const output = yield* captureLogs(cli(options, ["show", "-n", "1200", "--level", "error", "--json"]))
+      const entries = yield* entriesIn(output)
+      expect(Arr.map(entries, (entry) => entry.message)).toEqual(Arr.makeBy(1200, (index) => `entry ${count - 2400 + index * 2 + 1}`))
+    })
+  ))
+
+test("logs show --follow leaves an entry still being written until it is complete", () =>
+  runTest(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const options = yield* temporaryOptions
+      yield* fs.makeDirectory(options.directory, { recursive: true })
+      const entry = yield* logLine({ level: "INFO", message: Str.repeat(100_000)("x") })
+      yield* fs.writeFileString(path(options), Str.takeLeft(entry, 80_000))
+      const output = yield* followWhileAppending(options, ["show", "--follow", "--json"], `${Str.slice(80_000)(entry)}\n`)
+      expect(output).toBe(entry)
+    })
+  ))
+
+test("withLogger flushes failures and preserves the original cause", () =>
+  runTest(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const options = yield* temporaryOptions
+      const exit = yield* withLogger(Effect.fail(new CliFailure({ message: "cli-failure-check" })), options).pipe(Effect.exit)
+      expect(Exit.isFailure(exit)).toBe(true)
+      const text = yield* fs.readFileString(path(options))
+      const lines = Str.split(Str.trim(text), "\n")
+      expect(lines).toHaveLength(1)
+      const [entry] = yield* entriesIn(text)
+      expect(entry?.level).toBe("ERROR")
+      expect(lines[0]).toContain("cli-failure-check")
+    })
+  ))

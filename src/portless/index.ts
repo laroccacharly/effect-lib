@@ -1,4 +1,4 @@
-export { RegistryError, UrlFileError } from "./errors.ts"
+export { RegistryError, ServiceNotRunning, UrlFileError } from "./errors.ts"
 export { isLoopbackHost, loopbackOnly, type LoopbackHandler } from "./loopback.ts"
 export { registryPath, urlPath } from "./paths.ts"
 export { layer as registryLayer, Registry, type EventsFilter, type RegistryOptions } from "./registry.ts"
