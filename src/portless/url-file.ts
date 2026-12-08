@@ -1,5 +1,5 @@
 import { Effect, FileSystem, Option } from "effect"
-import { URL_DIRECTORY_MODE, URL_FILE_MODE } from "./constants.ts"
+import { PORTLESS_DIRECTORY_MODE, URL_FILE_MODE } from "./constants.ts"
 import { UrlFileError } from "./errors.ts"
 import { parentDirectory } from "./paths.ts"
 
@@ -16,8 +16,8 @@ const ensureDirectory = Effect.fnUntraced(function* (fs: FileSystem.FileSystem, 
   if (existed) {
     return
   }
-  yield* fs.makeDirectory(dir, { recursive: true, mode: URL_DIRECTORY_MODE })
-  yield* fs.chmod(dir, URL_DIRECTORY_MODE)
+  yield* fs.makeDirectory(dir, { recursive: true, mode: PORTLESS_DIRECTORY_MODE })
+  yield* fs.chmod(dir, PORTLESS_DIRECTORY_MODE)
 })
 
 // Temp file and rename, so a watcher never reads a half-written URL; returns the inode for the cleanup check.

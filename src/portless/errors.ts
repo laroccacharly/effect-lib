@@ -13,7 +13,7 @@ export class RegistryError extends Schema.TaggedError<RegistryError, { readonly 
   }
 }
 
-// No `<name>.url` file names a URL: the service is not running, or runs under another $XDG_RUNTIME_DIR.
+// No `<name>.url` file names a URL: the service is not running, or registered in another $PORTLESS_DIR.
 export class ServiceNotRunning extends Schema.TaggedError<ServiceNotRunning, { readonly brand: unique symbol }>()("ServiceNotRunning", {
   service: Schema.String,
   path: Schema.String,

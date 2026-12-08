@@ -6,8 +6,8 @@ import { urlPath } from "./paths.ts"
 export interface ServiceUrlOptions {
   // A variable that, when set, names the URL instead of the file, like `STT_SERVER_URL`.
   readonly overrideEnv?: string
-  // Defaults to $XDG_RUNTIME_DIR; tests point it at a temporary directory.
-  readonly runtimeDir?: string
+  // Defaults to ~/.portless, or $PORTLESS_DIR; tests point it at a temporary directory.
+  readonly directory?: string
 }
 
 const nonEmpty = (value: string): string | null => {
@@ -34,4 +34,4 @@ const overrideFrom = (options: ServiceUrlOptions): string | null => {
 
 // The URL `name` registered at, from its `<name>.url` file; null when it is not running.
 export const readServiceUrl = (name: string, options: ServiceUrlOptions = {}): string | null =>
-  overrideFrom(options) ?? readTrimmed(urlPath(name, options.runtimeDir))
+  overrideFrom(options) ?? readTrimmed(urlPath(name, options.directory))

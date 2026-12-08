@@ -117,7 +117,7 @@ test("serve(name) registers in SQLite, mirrors a 0600 .url file, logs lifecycle 
       const fs = yield* FileSystem.FileSystem
       const path = yield* Path.Path
       const registry = yield* isolatedRegistry
-      const dbPath = Portless.registryPath(registry.stateHome)
+      const dbPath = Portless.registryPath(registry.directory)
       const filePath = registry.urlPath("widget")
       const server = yield* startServer("hello", named("widget", registry))
       const url = server.url
@@ -181,7 +181,7 @@ test("register() drops a trailing slash and keeps a newer replacement when an ol
 const insertGhosts = Effect.fn("portless.test.insertGhosts")(function* (registry: TestRegistry, pid: number) {
   const fs = yield* FileSystem.FileSystem
   const now = yield* Clock.currentTimeMillis
-  const db = new Database(Portless.registryPath(registry.stateHome))
+  const db = new Database(Portless.registryPath(registry.directory))
   for (const [name, port] of [["ghost", 4999], ["phantom", 4998]] as const) {
     db.run("INSERT INTO services (name, instance_id, url, pid, started_at) VALUES (?, ?, ?, ?, ?)", [name, `${name}-1`, `http://127.0.0.1:${port}`, pid, now])
     yield* fs.writeFileString(registry.urlPath(name), `http://127.0.0.1:${port}\n`)
@@ -226,11 +226,11 @@ test("a missing registry is empty and an unreadable one fails with RegistryError
       expect(services).toEqual([])
       const kinds = yield* eventKinds(missing, {})
       expect(kinds).toEqual([])
-      const created = yield* fs.exists(Portless.registryPath(missing.stateHome))
+      const created = yield* fs.exists(Portless.registryPath(missing.directory))
       expect(created).toBe(false)
 
       const broken = yield* isolatedRegistry
-      const dbPath = Portless.registryPath(broken.stateHome)
+      const dbPath = Portless.registryPath(broken.directory)
       yield* fs.makeDirectory(dbPath, { recursive: true })
       const error = yield* useRegistry(broken, (portless) => Effect.flip(portless.lookup("anything")))
       expect(error._tag).toBe("RegistryError")
@@ -262,7 +262,7 @@ test("record adds custom events to the registered instance, and events filters a
     })
   ))
 
-test("elib portless ls and events report live services and history from XDG_STATE_HOME", () =>
+test("elib portless ls and events report live services and history from $PORTLESS_DIR", () =>
   runTest(
     Effect.gen(function* () {
       const registry = yield* isolatedRegistry

@@ -20,7 +20,7 @@ test("readServiceUrl reads the trimmed URL file, lets the override variable win,
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
       const registry = yield* freshRegistry
-      const read = (name: string, overrideEnv?: string) => readServiceUrl(name, { runtimeDir: registry.runtimeDir, overrideEnv })
+      const read = (name: string, overrideEnv?: string) => readServiceUrl(name, { directory: registry.directory, overrideEnv })
       expect(read("widget")).toBeNull()
 
       yield* registry.fakeService("widget", "http://127.0.0.1:4318")
@@ -40,11 +40,11 @@ test("readServiceUrl reads the trimmed URL file, lets the override variable win,
     })
   ))
 
-test("discover follows $XDG_RUNTIME_DIR through Config, prefers a non-empty override, and fails with ServiceNotRunning", () =>
+test("discover follows $PORTLESS_DIR through Config, prefers a non-empty override, and fails with ServiceNotRunning", () =>
   runTest(
     Effect.gen(function* () {
       const registry = yield* freshRegistry
-      const env = { XDG_RUNTIME_DIR: registry.runtimeDir }
+      const env = { PORTLESS_DIR: registry.directory }
 
       const missing = yield* discoverWith(env, "widget")
       expect(Result.isFailure(missing)).toBe(true)
@@ -67,7 +67,7 @@ test("testRegistry waits for a service registered in its directories, and gives 
   runTest(
     Effect.gen(function* () {
       const registry = yield* freshRegistry
-      expect(registry.env).toEqual({ XDG_STATE_HOME: registry.stateHome, XDG_RUNTIME_DIR: registry.runtimeDir })
+      expect(registry.env).toEqual({ PORTLESS_DIR: registry.directory })
 
       const registered = yield* Effect.gen(function* () {
         const portless = yield* Portless.Registry

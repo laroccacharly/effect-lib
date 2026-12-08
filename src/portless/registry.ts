@@ -1,7 +1,7 @@
 import type { Database } from "bun:sqlite"
 import { Array as Arr, Clock, Context, Effect, FileSystem, Layer, Option, type Scope, String as Str } from "effect"
 import { SecureRandom } from "effect/crypto"
-import { DEFAULT_EVENTS_LIMIT, EVENT_KIND_STALE, EVENT_KIND_STARTED, EVENT_KIND_STOPPED, REGISTRY_DIRECTORY_MODE, REGISTRY_FILE_MODE } from "./constants.ts"
+import { DEFAULT_EVENTS_LIMIT, EVENT_KIND_STALE, EVENT_KIND_STARTED, EVENT_KIND_STOPPED, PORTLESS_DIRECTORY_MODE, REGISTRY_FILE_MODE } from "./constants.ts"
 import { deleteService, insertEvent, isPidAlive, selectEvents, selectService, selectServices, upsertService, withDatabase } from "./database.ts"
 import { RegistryError, type UrlFileError } from "./errors.ts"
 import { parentDirectory, registryPath, urlPath } from "./paths.ts"
@@ -18,7 +18,7 @@ export interface EventsFilter {
 export class Registry extends Context.Service<
   Registry,
   {
-    // Registers `name` at `url` until the scope closes, and mirrors the URL to `$XDG_RUNTIME_DIR/<name>.url` for QML.
+    // Registers `name` at `url` until the scope closes, and mirrors the URL to `~/.portless/<name>.url` for clients.
     readonly register: (name: string, url: string) => Effect.Effect<void, RegistryError | UrlFileError, Scope.Scope>
     // The URL `name` is registered at; none when it is not, or its process is gone.
     readonly lookup: (name: string) => Effect.Effect<Option.Option<string>, RegistryError>
@@ -32,9 +32,8 @@ export class Registry extends Context.Service<
 >()("effect-lib/portless/registry") {}
 
 export interface RegistryOptions {
-  // Default to $XDG_STATE_HOME and $XDG_RUNTIME_DIR; tests point them at a temporary directory.
-  readonly stateHome?: string
-  readonly runtimeDir?: string
+  // Defaults to ~/.portless, or $PORTLESS_DIR; tests point it at a temporary directory.
+  readonly directory?: string
 }
 
 interface Registration {
@@ -81,8 +80,8 @@ interface Liveness {
 }
 
 export const make = (fs: FileSystem.FileSystem, options: RegistryOptions = {}): Registry["Service"] => {
-  const path = registryPath(options.stateHome)
-  const urlFile = (name: string) => urlPath(name, options.runtimeDir)
+  const path = registryPath(options.directory)
+  const urlFile = (name: string) => urlPath(name, options.directory)
   const failed = (cause: { readonly message: string }) => new RegistryError({ path, cause: cause.message })
 
   // Directories it creates are the user's alone, and so is the database.
@@ -90,8 +89,8 @@ export const make = (fs: FileSystem.FileSystem, options: RegistryOptions = {}): 
     const dir = parentDirectory(path)
     const existed = yield* fs.exists(dir)
     if (!existed) {
-      yield* fs.makeDirectory(dir, { recursive: true, mode: REGISTRY_DIRECTORY_MODE })
-      yield* fs.chmod(dir, REGISTRY_DIRECTORY_MODE)
+      yield* fs.makeDirectory(dir, { recursive: true, mode: PORTLESS_DIRECTORY_MODE })
+      yield* fs.chmod(dir, PORTLESS_DIRECTORY_MODE)
     }
   }).pipe(Effect.mapError(failed))
 
