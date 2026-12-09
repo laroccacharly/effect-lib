@@ -4,7 +4,7 @@ import { SecureRandom } from "effect/crypto"
 import { DEFAULT_EVENTS_LIMIT, EVENT_KIND_STALE, EVENT_KIND_STARTED, EVENT_KIND_STOPPED, PORTLESS_DIRECTORY_MODE, REGISTRY_FILE_MODE } from "./constants.ts"
 import { deleteService, insertEvent, isPidAlive, selectEvents, selectService, selectServices, upsertService, withDatabase } from "./database.ts"
 import { RegistryError, type UrlFileError } from "./errors.ts"
-import { parentDirectory, registryPath, urlPath } from "./paths.ts"
+import { configuredDirectory, parentDirectory, registryPath, urlPath } from "./paths.ts"
 import type { RegistryEvent, ServiceEntry } from "./schema.ts"
 import { removeUrlFile, removeUrlFileIfSameInode, writeUrlFile } from "./url-file.ts"
 
@@ -162,9 +162,20 @@ export const make = (fs: FileSystem.FileSystem, options: RegistryOptions = {}): 
   return Registry.of({ register, lookup, list, events, record })
 }
 
-// Needs a FileSystem, for the URL files and the registry's private directory.
+const directoryFrom = (options: RegistryOptions): Effect.Effect<string> => {
+  if (options.directory === undefined) {
+    return configuredDirectory
+  }
+  return Effect.succeed(options.directory)
+}
+
+// Needs a FileSystem, for the URL files and the registry's private directory; reads $PORTLESS_DIR through Config.
 export const layer = (options: RegistryOptions = {}): Layer.Layer<Registry, never, FileSystem.FileSystem> =>
   Layer.effect(
     Registry,
-    FileSystem.FileSystem.use((fs) => Effect.succeed(make(fs, options)))
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const directory = yield* directoryFrom(options)
+      return make(fs, { directory })
+    })
   )

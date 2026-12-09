@@ -1,8 +1,9 @@
 import { Database } from "bun:sqlite"
 import { expect, test } from "bun:test"
-import { Array as Arr, Clock, Context, Effect, Exit, FileSystem, Layer, Option, Path, Schema, Scope } from "effect"
-import { HttpClient, HttpRouter, HttpServer, HttpServerResponse } from "effect/http"
+import { Array as Arr, Clock, ConfigProvider, Context, Effect, Exit, FileSystem, Layer, Option, Path, Schema, Scope } from "effect"
+import { HttpClient, HttpClientRequest, HttpRouter, HttpServer, HttpServerResponse } from "effect/http"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
+import { discover } from "../src/portless/client.ts"
 import * as Portless from "../src/portless/index.ts"
 import { testRegistry, type TestRegistry } from "../src/portless/testing.ts"
 import { isLive, runBun, runTest } from "./harness.ts"
@@ -348,5 +349,41 @@ test("loopbackOnly allows loopback requests without Origin and rejects Origin or
         const body = yield* json(response.text)
         expect(body).toEqual({ message: "Non-loopback Host header is not allowed" })
       }
+    })
+  ))
+
+test("register(name) registers after HttpRouter.serve mounts routes, loopbackMiddleware guards every route, and registryLayer reads PORTLESS_DIR from Config", () =>
+  runTest(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "portless-config-" })
+      const config = ConfigProvider.fromUnknown({ PORTLESS_DIR: directory })
+      const route = HttpRouter.add("GET", "/ping", HttpServerResponse.text("pong"))
+      const app = HttpRouter.serve(route, { disableLogger: true, middleware: Portless.loopbackMiddleware })
+      const serverLayer = Portless.register("mounted").pipe(
+        Layer.provide(app),
+        Layer.provide(Portless.serve()),
+        Layer.provide(Portless.registryLayer())
+      )
+
+      const scope = yield* Scope.make()
+      yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void))
+      yield* Layer.build(serverLayer).pipe(Scope.provide(scope), Effect.provideService(ConfigProvider.ConfigProvider, config))
+
+      const url = yield* discover("mounted").pipe(Effect.provideService(ConfigProvider.ConfigProvider, config))
+      const ok = yield* HttpClient.get(`${url}/ping`)
+      expect(ok.status).toBe(200)
+      const body = yield* ok.text
+      expect(body).toBe("pong")
+
+      const crossOrigin = yield* HttpClient.execute(HttpClientRequest.get(`${url}/ping`).pipe(HttpClientRequest.setHeader("origin", "https://evil.example")))
+      expect(crossOrigin.status).toBe(403)
+
+      const badHost = yield* HttpClient.execute(HttpClientRequest.get(`${url}/ping`).pipe(HttpClientRequest.setHeader("host", "evil.example")))
+      expect(badHost.status).toBe(403)
+
+      yield* Scope.close(scope, Exit.void)
+      const urlFileKept = yield* fs.exists(Portless.urlPath("mounted", directory))
+      expect(urlFileKept).toBe(false)
     })
   ))

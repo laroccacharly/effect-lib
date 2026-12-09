@@ -1,7 +1,6 @@
-import { Config, Effect, FileSystem, Option, String as Str } from "effect"
+import { Effect, FileSystem, Option, String as Str } from "effect"
 import { ServiceNotRunning } from "./errors.ts"
-import { PORTLESS_DIR_ENV } from "./constants.ts"
-import { defaultDirectory, urlPath } from "./paths.ts"
+import { configuredDirectory, nonEmptyConfig, urlPath } from "./paths.ts"
 
 export { readServiceUrl, type ServiceUrlOptions } from "./url.ts"
 export { ServiceNotRunning } from "./errors.ts"
@@ -11,25 +10,17 @@ export interface DiscoverOptions {
   readonly overrideEnv?: string
 }
 
-// An unset or empty variable, or a config source that cannot be read, counts as unset.
-const configured = (name: string): Effect.Effect<Option.Option<string>> =>
-  Config.String(name).pipe(
-    Config.withDefault(""),
-    Effect.orElseSucceed(() => ""),
-    Effect.map((value) => Option.liftPredicate(value, Str.isNonEmpty))
-  )
-
 const overrideFrom = (options: DiscoverOptions): Effect.Effect<Option.Option<string>> => {
   if (options.overrideEnv === undefined) {
     return Effect.succeedNone
   }
-  return configured(options.overrideEnv)
+  return nonEmptyConfig(options.overrideEnv)
 }
 
 const readUrlFile = Effect.fnUntraced(function* (name: string): Effect.fn.Return<string, ServiceNotRunning, FileSystem.FileSystem> {
   const fs = yield* FileSystem.FileSystem
-  const directory = yield* configured(PORTLESS_DIR_ENV)
-  const path = urlPath(name, Option.getOrElse(directory, defaultDirectory))
+  const directory = yield* configuredDirectory
+  const path = urlPath(name, directory)
   const notRunning = () => new ServiceNotRunning({ service: name, path })
   const url = yield* fs.readFileString(path).pipe(Effect.mapBoth({ onSuccess: Str.trim, onFailure: notRunning }))
   if (url === "") {

@@ -1,5 +1,5 @@
 import { Effect, Option } from "effect"
-import { type HttpServerRequest, HttpServerResponse } from "effect/http"
+import { HttpServerRequest, HttpServerResponse } from "effect/http"
 import { FORBIDDEN_STATUS, LOOPBACK_HOST } from "./constants.ts"
 import { CROSS_ORIGIN_MESSAGE, NON_LOOPBACK_HOST_MESSAGE } from "./errors.ts"
 
@@ -44,3 +44,9 @@ export const loopbackOnly =
       onNone: () => runRouteHandler(handler, request),
       onSome: (response) => Effect.succeed(response),
     })
+
+// `loopbackOnly` for a whole app: `HttpRouter.serve(routes, { middleware: loopbackMiddleware })`.
+export const loopbackMiddleware = <E, R>(
+  app: Effect.Effect<HttpServerResponse.HttpServerResponse, E, R>
+): Effect.Effect<HttpServerResponse.HttpServerResponse, E, R | HttpServerRequest.HttpServerRequest> =>
+  HttpServerRequest.HttpServerRequest.use(loopbackOnly(app))

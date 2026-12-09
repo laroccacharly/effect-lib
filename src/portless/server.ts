@@ -1,5 +1,5 @@
 import { BunHttpServer } from "@effect/platform-bun"
-import { Context, Effect, Layer, type Scope } from "effect"
+import { Context, Effect, Layer } from "effect"
 import { HttpServer } from "effect/http"
 import type { SocketAddress } from "effect/net/NetAddress"
 import { LOCAL_HOST } from "./constants.ts"
@@ -28,15 +28,18 @@ const ephemeralServerLayer = () =>
 
 type EphemeralServerLayer = ReturnType<typeof ephemeralServerLayer>
 
-const registered = Effect.fn("portless.serve.register")(function* (
-  name: string,
-  server: LocalServer["Service"]
-): Effect.fn.Return<void, RegistryError | UrlFileError, Registry | Scope.Scope> {
-  const registry = yield* Registry
-  yield* registry.register(name, server.url)
-})
+// Registers the running LocalServer as `name` for the layer's lifetime. Layered above `HttpRouter.serve`,
+// the routes are mounted before `<name>.url` appears, and it is removed before the server drains.
+export const register = (name: string): Layer.Layer<never, RegistryError | UrlFileError, LocalServer | Registry> =>
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      const server = yield* LocalServer
+      const registry = yield* Registry
+      yield* registry.register(name, server.url)
+    }).pipe(Effect.withSpan("portless.register"))
+  )
 
-// Binds 127.0.0.1:0 and provides LocalServer and HttpServer; with a `name`, also registers it in the Registry for the layer's lifetime.
+// Binds 127.0.0.1:0 and provides LocalServer and HttpServer; with a `name`, also registers it as soon as it is bound.
 export function serve(): EphemeralServerLayer
 export function serve(
   name: string
@@ -48,5 +51,5 @@ export function serve(
   if (name === undefined) {
     return base
   }
-  return base.pipe(Layer.tap((context) => registered(name, Context.get(context, LocalServer))))
+  return register(name).pipe(Layer.provideMerge(base))
 }
