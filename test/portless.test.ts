@@ -1,10 +1,11 @@
 import { Database } from "bun:sqlite"
 import { expect, test } from "bun:test"
 import { Array as Arr, Clock, ConfigProvider, Context, Effect, Exit, FileSystem, Layer, Option, Path, Schema, Scope } from "effect"
-import { HttpClient, HttpClientRequest, HttpRouter, HttpServer, HttpServerResponse } from "effect/http"
+import { HttpClient, HttpClientRequest, HttpRouter, HttpServerResponse } from "effect/http"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { discover } from "../src/portless/client.ts"
 import * as Portless from "../src/portless/index.ts"
+import { registryPath } from "../src/portless/paths.ts"
 import { testRegistry, type TestRegistry } from "../src/portless/testing.ts"
 import { isLive, runBun, runTest } from "./harness.ts"
 
@@ -21,22 +22,15 @@ const list = (registry: TestRegistry) => useRegistry(registry, (portless) => por
 const eventKinds = (registry: TestRegistry, filter: Portless.EventsFilter) =>
   useRegistry(registry, (portless) => portless.events(filter)).pipe(Effect.map(Arr.map((event) => event.kind)))
 
-const named = (name: string, registry: TestRegistry) => Portless.serve(name).pipe(Layer.provide(registry.layer))
-
-// A server answering `body`, up until `stop`.
-const startServer = Effect.fn("portless.test.startServer")(function* <E>(
-  body: string,
-  serverLayer: Layer.Layer<Portless.LocalServer | HttpServer.HttpServer, E, FileSystem.FileSystem>
-) {
+// An app answering `body` at /, registered as `name`, up until `stop`.
+const startApp = Effect.fn("portless.test.startApp")(function* (body: string, name: string, registry: TestRegistry) {
   const scope = yield* Scope.make()
   const stop = Scope.close(scope, Exit.void)
   yield* Effect.addFinalizer(() => stop)
+  const routes = HttpRouter.add("GET", "/", HttpServerResponse.text(body))
+  const serverLayer = Portless.serveApp(name, routes, { disableLogger: true }).pipe(Layer.provide(registry.layer))
   const context = yield* Layer.build(serverLayer).pipe(Scope.provide(scope))
-  const server = Context.get(context, HttpServer.HttpServer)
-  const local = Context.get(context, Portless.LocalServer)
-  expect(local.address).toEqual(server.address)
-  yield* server.serve(Effect.succeed(HttpServerResponse.text(body))).pipe(Scope.provide(scope))
-  return { url: local.url, stop }
+  return { url: Context.get(context, Portless.LocalServer).url, stop }
 })
 
 // Registers `name` at `url` until `stop`.
@@ -72,25 +66,27 @@ const modeOf = (path: string) => FileSystem.FileSystem.use((fs) => fs.stat(path)
 const ServiceJson = Schema.fromJsonString(Schema.Array(Schema.Struct({ name: Schema.String, url: Schema.String, pid: Schema.Finite })))
 const EventJson = Schema.fromJsonString(Schema.Array(Schema.Struct({ name: Schema.String, kind: Schema.String, detail: Schema.NullOr(Schema.String) })))
 
-test.skipIf(!isLive)("live: starts and connects to two independent servers in under 20 ms", () =>
+test.skipIf(!isLive)("live: starts, registers and connects to two independent servers in under 50 ms", () =>
   runTest(
     Effect.gen(function* () {
+      const registry = yield* isolatedRegistry
       const started = yield* Clock.currentTimeMillis
-      const [first, second] = yield* Effect.all([startServer("first", Portless.serve()), startServer("second", Portless.serve())], { concurrency: 2 })
+      const [first, second] = yield* Effect.all([startApp("first", "first", registry), startApp("second", "second", registry)], { concurrency: 2 })
       const bodies = yield* Effect.all([fetchText(first.url), fetchText(second.url)], { concurrency: 2 })
       const elapsedMs = (yield* Clock.currentTimeMillis) - started
       yield* Effect.log(`Two HTTP servers and requests: ${elapsedMs} ms`)
       expect(new URL(first.url).port).not.toBe(new URL(second.url).port)
       expect(bodies).toEqual(["first", "second"])
-      expect(elapsedMs).toBeLessThan(20)
+      expect(elapsedMs).toBeLessThan(50)
     })
   ))
 
-test("serve() anonymous binds distinct loopback ports and serves requests", () =>
+test("serveApp binds distinct loopback ports and serves requests until each one stops", () =>
   runTest(
     Effect.gen(function* () {
-      const first = yield* startServer("first", Portless.serve())
-      const second = yield* startServer("second", Portless.serve())
+      const registry = yield* isolatedRegistry
+      const first = yield* startApp("first", "first", registry)
+      const second = yield* startApp("second", "second", registry)
       const firstAddress = new URL(first.url)
       const secondAddress = new URL(second.url)
       expect(firstAddress.hostname).toBe("127.0.0.1")
@@ -112,15 +108,15 @@ test("serve() anonymous binds distinct loopback ports and serves requests", () =
     })
   ))
 
-test("serve(name) registers in SQLite, mirrors a 0600 .url file, logs lifecycle events, and cleans up on scope close", () =>
+test("serveApp registers in SQLite, mirrors a 0600 .url file, logs lifecycle events, and cleans up on scope close", () =>
   runTest(
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
       const path = yield* Path.Path
       const registry = yield* isolatedRegistry
-      const dbPath = Portless.registryPath(registry.directory)
+      const dbPath = registryPath(registry.directory)
       const filePath = registry.urlPath("widget")
-      const server = yield* startServer("hello", named("widget", registry))
+      const server = yield* startApp("hello", "widget", registry)
       const url = server.url
 
       const modes = yield* Effect.all([modeOf(dbPath), modeOf(path.dirname(dbPath)), modeOf(filePath)])
@@ -182,7 +178,7 @@ test("register() drops a trailing slash and keeps a newer replacement when an ol
 const insertGhosts = Effect.fn("portless.test.insertGhosts")(function* (registry: TestRegistry, pid: number) {
   const fs = yield* FileSystem.FileSystem
   const now = yield* Clock.currentTimeMillis
-  const db = new Database(Portless.registryPath(registry.directory))
+  const db = new Database(registryPath(registry.directory))
   for (const [name, port] of [["ghost", 4999], ["phantom", 4998]] as const) {
     db.run("INSERT INTO services (name, instance_id, url, pid, started_at) VALUES (?, ?, ?, ?, ?)", [name, `${name}-1`, `http://127.0.0.1:${port}`, pid, now])
     yield* fs.writeFileString(registry.urlPath(name), `http://127.0.0.1:${port}\n`)
@@ -227,11 +223,11 @@ test("a missing registry is empty and an unreadable one fails with RegistryError
       expect(services).toEqual([])
       const kinds = yield* eventKinds(missing, {})
       expect(kinds).toEqual([])
-      const created = yield* fs.exists(Portless.registryPath(missing.directory))
+      const created = yield* fs.exists(registryPath(missing.directory))
       expect(created).toBe(false)
 
       const broken = yield* isolatedRegistry
-      const dbPath = Portless.registryPath(broken.directory)
+      const dbPath = registryPath(broken.directory)
       yield* fs.makeDirectory(dbPath, { recursive: true })
       const error = yield* useRegistry(broken, (portless) => Effect.flip(portless.lookup("anything")))
       expect(error._tag).toBe("RegistryError")
@@ -267,7 +263,7 @@ test("elib portless ls and events report live services and history from $PORTLES
   runTest(
     Effect.gen(function* () {
       const registry = yield* isolatedRegistry
-      const server = yield* startServer("cli-ok", named("demo", registry))
+      const server = yield* startApp("cli-ok", "demo", registry)
       const url = server.url
 
       const ls = yield* runElib(["portless", "ls"], registry)
@@ -291,15 +287,6 @@ test("elib portless ls and events report live services and history from $PORTLES
       expect(afterStop.stdout).toContain("started")
     })
   ))
-
-test("isLoopbackHost accepts literal loopback hosts and rejects everything else", () => {
-  for (const host of ["127.0.0.1", "127.0.0.1:4318", "localhost", "LOCALHOST", "LocalHost:8080", "[::1]", "[::1]:4318"]) {
-    expect(Portless.isLoopbackHost(host)).toBe(true)
-  }
-  for (const host of ["", "evil.example", "evil.example:4318", "localhost.evil.com", "127.0.0.2", "127.0.0.1:", "127.0.0.1:abc", "127.0.0.1/path"]) {
-    expect(Portless.isLoopbackHost(host)).toBe(false)
-  }
-})
 
 const Json = Schema.fromJsonString(Schema.Json)
 
@@ -343,7 +330,7 @@ test("loopbackOnly allows loopback requests without Origin and rejects Origin or
         expect(body).toEqual({ message: "Cross-origin requests are not allowed" })
       }
 
-      for (const host of ["evil.example", "evil.example:4318", "localhost.evil.com", "127.0.0.2:4318"]) {
+      for (const host of ["evil.example", "evil.example:4318", "localhost.evil.com", "127.0.0.2:4318", "127.0.0.1:", "127.0.0.1:abc"]) {
         const response = yield* answer("/echo", { method: "POST", headers: { host } })
         expect(response.status).toBe(403)
         const body = yield* json(response.text)
@@ -352,19 +339,14 @@ test("loopbackOnly allows loopback requests without Origin and rejects Origin or
     })
   ))
 
-test("register(name) registers after HttpRouter.serve mounts routes, loopbackMiddleware guards every route, and registryLayer reads PORTLESS_DIR from Config", () =>
+test("serveApp registers once its routes answer, guards them with loopbackMiddleware, and registryLayer reads PORTLESS_DIR from Config", () =>
   runTest(
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
       const directory = yield* fs.makeTempDirectoryScoped({ prefix: "portless-config-" })
       const config = ConfigProvider.fromUnknown({ PORTLESS_DIR: directory })
       const route = HttpRouter.add("GET", "/ping", HttpServerResponse.text("pong"))
-      const app = HttpRouter.serve(route, { disableLogger: true, middleware: Portless.loopbackMiddleware })
-      const serverLayer = Portless.register("mounted").pipe(
-        Layer.provide(app),
-        Layer.provide(Portless.serve()),
-        Layer.provide(Portless.registryLayer())
-      )
+      const serverLayer = Portless.serveApp("mounted", route, { disableLogger: true }).pipe(Layer.provide(Portless.registryLayer()))
 
       const scope = yield* Scope.make()
       yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void))
@@ -383,7 +365,7 @@ test("register(name) registers after HttpRouter.serve mounts routes, loopbackMid
       expect(badHost.status).toBe(403)
 
       yield* Scope.close(scope, Exit.void)
-      const urlFileKept = yield* fs.exists(Portless.urlPath("mounted", directory))
+      const urlFileKept = yield* fs.exists(testRegistry(directory).urlPath("mounted"))
       expect(urlFileKept).toBe(false)
     })
   ))

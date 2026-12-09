@@ -1,8 +1,9 @@
 import { BunHttpServer } from "@effect/platform-bun"
 import { Context, Effect, Layer } from "effect"
-import { HttpServer } from "effect/http"
+import { HttpRouter, HttpServer } from "effect/http"
 import type { SocketAddress } from "effect/net/NetAddress"
 import { LOCAL_HOST } from "./constants.ts"
+import { loopbackMiddleware } from "./loopback.ts"
 import type { RegistryError, UrlFileError } from "./errors.ts"
 import { Registry } from "./registry.ts"
 
@@ -14,7 +15,8 @@ export class LocalServer extends Context.Service<
   }
 >()("effect-lib/portless/server/LocalServer") {}
 
-const ephemeralServerLayer = () =>
+// An HttpServer on 127.0.0.1 at a port the OS picks, and its URL.
+const localServerLayer =
   Layer.effect(
     LocalServer,
     Effect.gen(function* () {
@@ -26,11 +28,8 @@ const ephemeralServerLayer = () =>
     })
   ).pipe(Layer.provideMerge(BunHttpServer.layer({ hostname: LOCAL_HOST, port: 0 })))
 
-type EphemeralServerLayer = ReturnType<typeof ephemeralServerLayer>
-
-// Registers the running LocalServer as `name` for the layer's lifetime. Layered above `HttpRouter.serve`,
-// the routes are mounted before `<name>.url` appears, and it is removed before the server drains.
-export const register = (name: string): Layer.Layer<never, RegistryError | UrlFileError, LocalServer | Registry> =>
+// Registers the running LocalServer as `name` for the layer's lifetime.
+const register = (name: string): Layer.Layer<never, RegistryError | UrlFileError, LocalServer | Registry> =>
   Layer.effectDiscard(
     Effect.gen(function* () {
       const server = yield* LocalServer
@@ -39,17 +38,16 @@ export const register = (name: string): Layer.Layer<never, RegistryError | UrlFi
     }).pipe(Effect.withSpan("portless.register"))
   )
 
-// Binds 127.0.0.1:0 and provides LocalServer and HttpServer; with a `name`, also registers it as soon as it is bound.
-export function serve(): EphemeralServerLayer
-export function serve(
-  name: string
-): Layer.Layer<Layer.Success<EphemeralServerLayer>, Layer.Error<EphemeralServerLayer> | RegistryError | UrlFileError, Registry>
-export function serve(
-  name?: string
-): Layer.Layer<Layer.Success<EphemeralServerLayer>, Layer.Error<EphemeralServerLayer> | RegistryError | UrlFileError, Registry> {
-  const base = ephemeralServerLayer()
-  if (name === undefined) {
-    return base
-  }
-  return register(name).pipe(Layer.provideMerge(base))
+export interface ServeAppOptions {
+  readonly disableLogger?: boolean
+  readonly disableListenLog?: boolean
 }
+
+// Serves `app` (an `HttpRouter` or `HttpApiBuilder` layer) on 127.0.0.1:0, behind `loopbackMiddleware`, registered as `name`.
+// The URL file appears once the routes answer and goes before the server drains, so a client never finds a dead or
+// half-mounted server. Provides LocalServer and HttpServer; the app provides the Registry.
+export const serveApp = <A, E, R>(name: string, app: Layer.Layer<A, E, R>, options: ServeAppOptions = {}) =>
+  register(name).pipe(
+    Layer.provide(HttpRouter.serve(app, { ...options, middleware: loopbackMiddleware })),
+    Layer.provideMerge(localServerLayer)
+  )

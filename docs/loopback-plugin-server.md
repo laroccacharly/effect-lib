@@ -19,7 +19,7 @@ Daemons also need one central place to register their live URL, prune crashed in
 - **Single source of truth:** SQLite (`bun:sqlite`, WAL mode, `busy_timeout = 5000`) at `~/.portless/registry.sqlite` (`0o700` directory, `0o600` file), overridable with `$PORTLESS_DIR`. Keeping it under `~/.portless` means a systemd service, an SSH session, and the desktop all agree on the same directory.
   - `services(name TEXT PRIMARY KEY, instance_id TEXT NOT NULL, url TEXT NOT NULL, pid INTEGER NOT NULL, started_at INTEGER NOT NULL)`
   - `events(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, instance_id TEXT NOT NULL, kind TEXT NOT NULL, detail TEXT, at INTEGER NOT NULL)`
-- **Hybrid `.url` projection for QML/Quickshell:** QML cannot read SQLite directly, so `serve(name)`, `register(name)`, and `registry.register(name, url)` also atomically write `${url}\n` to `~/.portless/<name>.url` (`0o600`, temp file + rename) and remove it on scope close only if the inode still matches.
+- **Hybrid `.url` projection for QML/Quickshell:** QML cannot read SQLite directly, so `serveApp(name, app)` and `registry.register(name, url)` also atomically write `${url}\n` to `~/.portless/<name>.url` (`0o600`, temp file + rename) and remove it on scope close only if the inode still matches.
 - **Lifecycle logging:** `started` on registration, `stopped` on scope exit, and `stale` whenever a lookup or listing prunes a dead PID (`process.kill(pid, 0)` throws `ESRCH`). Services add their own events with `record`.
 - **One URL form:** a trailing slash is dropped on registration, so clients append paths like `/v1/settings` directly.
 - **Replacement safety:** Every registration generates a unique `instance_id` and records the `.url` inode. When an older process exits after a replacement has already started, its finalizer deletes only its own `instance_id` row and only its own `.url` inode, leaving the replacement intact.
@@ -30,31 +30,15 @@ Everything that touches the registry goes through the `Registry` service. A libr
 
 ```ts
 import { Layer } from "effect"
-import { HttpRouter } from "effect/http"
 import { HttpApiBuilder } from "effect/http-api"
 import * as Portless from "effect-lib/portless"
 import { discover } from "effect-lib/portless/client"
 
-// Recommended for HttpRouter / HttpApiBuilder servers:
-// 1. Portless.serve() binds 127.0.0.1:0 (no registration yet).
-// 2. HttpRouter.serve mounts routes with Portless.loopbackMiddleware.
-// 3. Portless.register("my-app") registers in SQLite and writes ~/.portless/my-app.url
-//    only after routes are live, and unregisters first on shutdown.
-const app = HttpRouter.serve(HttpApiBuilder.layer(Api), {
-  disableLogger: true,
-  middleware: Portless.loopbackMiddleware,
-})
-const serverLayer = Portless.register("my-app").pipe(
-  Layer.provide(app),
-  Layer.provide(Portless.serve()),
+// Binds 127.0.0.1:0, mounts the app behind loopbackMiddleware, then registers "my-app" in SQLite and writes
+// ~/.portless/my-app.url. On shutdown the registration goes first, then the routes, then the server drains.
+const serverLayer = Portless.serveApp("my-app", HttpApiBuilder.layer(Api), { disableLogger: true }).pipe(
   Layer.provide(Portless.registryLayer())
 )
-
-// All-in-one ephemeral server (registers immediately when bound):
-const eagerLayer = Portless.serve("my-app").pipe(Layer.provide(Portless.registryLayer()))
-
-// Anonymous ephemeral server: no registry entry or .url file, no Registry needed.
-const anonymousLayer = Portless.serve()
 
 // A server bound some other way (Bun.serve, a fixed port), registered for the current Scope.
 const registry = yield* Portless.Registry
@@ -93,10 +77,7 @@ Binding to `127.0.0.1` prevents remote network access, **not** access from a mal
 - **DNS rebinding:** a page served from `evil.example` that rebinds to `127.0.0.1` can send requests with `Host: evil.example:<port>`.
 
 ```ts
-// Guard an entire HttpRouter.serve / HttpApiBuilder app:
-HttpRouter.serve(routes, { middleware: Portless.loopbackMiddleware })
-
-// Or guard individual HttpRouter.route handlers:
+// serveApp guards its whole app. A server of your own guards each handler:
 HttpRouter.route("POST", "/v1/action", Portless.loopbackOnly(handler))
 ```
 
@@ -111,6 +92,6 @@ Behavior:
 
 | Transport | Best for | Trade-off |
 | --- | --- | --- |
-| `Portless.serve()` + `loopbackMiddleware` + `Portless.register(name)` | `HttpRouter` / `HttpApiBuilder` daemons (`poe-trade-plugin`) | Native QML `XMLHttpRequest`, routes live before `.url` appears, unregisters before drain |
-| `Bun.serve({ port: 0 })` + `registry.register(name, url)` (`stt-server`) | Daemons that own their `Bun.serve` | Same discovery as `register(name)`; clients read `~/.portless/<name>.url` or `registry.lookup` |
+| `Portless.serveApp(name, app)` | `HttpRouter` / `HttpApiBuilder` daemons (`poe-trade-plugin`) | Native QML `XMLHttpRequest`, routes live before `.url` appears, unregisters before drain |
+| `Bun.serve({ port: 0 })` + `registry.register(name, url)` (`stt-server`) | Daemons that own their `Bun.serve` | Same discovery as `serveApp`; clients read `~/.portless/<name>.url` or `registry.lookup` |
 | `Portless.socketServer(path)` (`0600` Unix socket) | Single-user private daemons (`agy-usage`) | Kernel-enforced user isolation, but QML must shell out to `curl --unix-socket` |

@@ -3,12 +3,12 @@ import { HttpServerRequest, HttpServerResponse } from "effect/http"
 import { FORBIDDEN_STATUS, LOOPBACK_HOST } from "./constants.ts"
 import { CROSS_ORIGIN_MESSAGE, NON_LOOPBACK_HOST_MESSAGE } from "./errors.ts"
 
-export type LoopbackHandler<E = never, R = never> =
+type LoopbackHandler<E = never, R = never> =
   | HttpServerResponse.HttpServerResponse
   | Effect.Effect<HttpServerResponse.HttpServerResponse, E, R>
   | ((request: HttpServerRequest.HttpServerRequest) => Effect.Effect<HttpServerResponse.HttpServerResponse, E, R>)
 
-export const isLoopbackHost = (host: string): boolean => LOOPBACK_HOST.test(host)
+const isLoopbackHost = (host: string): boolean => LOOPBACK_HOST.test(host)
 
 const forbidden = (message: string) => HttpServerResponse.jsonUnsafe({ message }, { status: FORBIDDEN_STATUS })
 

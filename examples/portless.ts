@@ -17,13 +17,9 @@ const SERVICE = "greeter"
 
 const routes = HttpRouter.add("GET", "/hello", HttpServerResponse.jsonUnsafe({ message: "hello from portless" }))
 
-// Read bottom up: bind a port, mount the routes behind the loopback guard, then register.
-// Registering last means the URL file appears only once the routes answer, and goes first on shutdown.
-const server = Portless.register(SERVICE).pipe(
-  Layer.provide(HttpRouter.serve(routes, { middleware: Portless.loopbackMiddleware })),
-  Layer.provide(Portless.serve()),
-  Layer.provide(Portless.registryLayer())
-)
+// Binds 127.0.0.1:0, mounts the routes behind the loopback guard, and only then writes the URL file.
+// The app provides the Registry, which picks ~/.portless or $PORTLESS_DIR.
+const server = Portless.serveApp(SERVICE, routes).pipe(Layer.provide(Portless.registryLayer()))
 
 // GREETER_URL, when set, wins over the URL file, to point the client at a server elsewhere.
 const call = Effect.gen(function* () {
