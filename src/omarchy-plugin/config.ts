@@ -9,6 +9,16 @@ export interface PluginConfig {
   readonly pluginsDir?: string
 }
 
+// Either a plain config or an Effect that produces one (for example, from a Paths service).
+export type PluginConfigInput<E = never, R = never> = PluginConfig | Effect.Effect<PluginConfig, E, R>
+
+export const resolveConfig = <E = never, R = never>(config: PluginConfigInput<E, R>): Effect.Effect<PluginConfig, E, R> => {
+  if (Effect.isEffect(config)) {
+    return config
+  }
+  return Effect.succeed(config)
+}
+
 export interface Plugin {
   readonly id: string
   readonly root: string
