@@ -31,6 +31,7 @@ Everything that touches the registry goes through the `Registry` service. A libr
 ```ts
 import { Layer } from "effect"
 import { HttpApiBuilder } from "effect/http-api"
+import { HttpRouter } from "effect/http"
 import * as Portless from "effect-lib/portless"
 import { discover } from "effect-lib/portless/client"
 
@@ -40,9 +41,15 @@ const serverLayer = Portless.serveApp("my-app", HttpApiBuilder.layer(Api), { dis
   Layer.provide(Portless.registryLayer())
 )
 
+// Bun options pass through `server`; hostname and port stay 127.0.0.1:0.
+const uploadServer = Portless.serveApp("stt", HttpRouter.addAll(routes), {
+  disableLogger: true,
+  server: { maxRequestBodySize: 512 * 1024 * 1024, idleTimeout: 0 },
+})
+
 // A server bound some other way (Bun.serve, a fixed port), registered for the current Scope.
 const registry = yield* Portless.Registry
-yield* registry.register("stt", server.url.href)
+yield* registry.register("my-daemon", server.url.href)
 
 // Client discovery (reads override env if set, else ~/.portless/<name>.url via Config + FileSystem):
 const serviceUrl = yield* discover("my-app", { overrideEnv: "MY_APP_URL" })
@@ -92,6 +99,6 @@ Behavior:
 
 | Transport | Best for | Trade-off |
 | --- | --- | --- |
-| `Portless.serveApp(name, app)` | `HttpRouter` / `HttpApiBuilder` daemons (`poe-trade-plugin`) | Native QML `XMLHttpRequest`, routes live before `.url` appears, unregisters before drain |
-| `Bun.serve({ port: 0 })` + `registry.register(name, url)` (`stt-server`) | Daemons that own their `Bun.serve` | Same discovery as `serveApp`; clients read `~/.portless/<name>.url` or `registry.lookup` |
+| `Portless.serveApp(name, app)` | `HttpRouter` / `HttpApiBuilder` daemons (`poe-trade-plugin`, `stt-server`) | Native QML `XMLHttpRequest`, routes live before `.url` appears, unregisters before drain |
+| `Bun.serve({ port: 0 })` + `registry.register(name, url)` | Daemons that own their `Bun.serve` | Same discovery as `serveApp`; clients read `~/.portless/<name>.url` or `registry.lookup` |
 | `Portless.socketServer(path)` (`0600` Unix socket) | Single-user private daemons (`agy-usage`) | Kernel-enforced user isolation, but QML must shell out to `curl --unix-socket` |

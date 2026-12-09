@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite"
 import { expect, test } from "bun:test"
-import { Array as Arr, Clock, ConfigProvider, Context, Effect, Exit, FileSystem, Layer, Option, Path, Schema, Scope } from "effect"
+import { Array as Arr, Clock, ConfigProvider, Context, Effect, Exit, FileSystem, Layer, Option, Path, Schema, Scope, String as Str } from "effect"
 import { HttpClient, HttpClientRequest, HttpRouter, HttpServerResponse } from "effect/http"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { discover } from "../src/portless/client.ts"
@@ -105,6 +105,27 @@ test("serveApp binds distinct loopback ports and serves requests until each one 
       yield* second.stop
       const secondGone = yield* isUnreachable(second.url)
       expect(secondGone).toBe(true)
+    })
+  ))
+
+test("serveApp passes server options to Bun, so maxRequestBodySize bounds request bodies", () =>
+  runTest(
+    Effect.gen(function* () {
+      const registry = yield* isolatedRegistry
+      const routes = HttpRouter.add("POST", "/upload", (request) => request.text.pipe(Effect.map((body) => HttpServerResponse.text(String(body.length)))))
+      const serverLayer = Portless.serveApp("bounded", routes, { disableLogger: true, server: { maxRequestBodySize: 1024 } }).pipe(
+        Layer.provide(registry.layer)
+      )
+      const context = yield* Layer.build(serverLayer)
+      const { url } = Context.get(context, Portless.LocalServer)
+      const upload = (size: number) => HttpClient.execute(HttpClientRequest.post(`${url}/upload`).pipe(HttpClientRequest.bodyText(Str.repeat(size)("x"))))
+
+      const small = yield* upload(1024)
+      expect(small.status).toBe(200)
+      const smallBody = yield* small.text
+      expect(smallBody).toBe("1024")
+      const large = yield* upload(4096)
+      expect(large.status).toBe(413)
     })
   ))
 
