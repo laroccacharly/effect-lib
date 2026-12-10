@@ -108,6 +108,38 @@ test("serveApp binds distinct loopback ports and serves requests until each one 
     })
   ))
 
+test("serveApp binds the port its name used last, so the URL survives a restart", () =>
+  runTest(
+    Effect.gen(function* () {
+      const registry = yield* isolatedRegistry
+      const first = yield* startApp("first", "stable", registry)
+      yield* first.stop
+      const second = yield* startApp("second", "stable", registry)
+      expect(second.url).toBe(first.url)
+      const body = yield* fetchText(second.url)
+      expect(body).toBe("second")
+      const port = yield* useRegistry(registry, (portless) => portless.lastPort("stable"))
+      expect(port).toEqual(Option.some(Number(new URL(first.url).port)))
+    })
+  ))
+
+test("serveApp moves to a new port when another process took its last one", () =>
+  runTest(
+    Effect.gen(function* () {
+      const registry = yield* isolatedRegistry
+      const first = yield* startApp("first", "moved", registry)
+      yield* first.stop
+      const squatter = yield* startApp("squatter", "other", registry)
+      yield* useRegistry(registry, (portless) => portless.register("moved", squatter.url))
+      const second = yield* startApp("second", "moved", registry)
+      expect(second.url).not.toBe(squatter.url)
+      const body = yield* fetchText(second.url)
+      expect(body).toBe("second")
+      const port = yield* useRegistry(registry, (portless) => portless.lastPort("moved"))
+      expect(port).toEqual(Option.some(Number(new URL(second.url).port)))
+    })
+  ))
+
 test("serveApp passes server options to Bun, so maxRequestBodySize bounds request bodies", () =>
   runTest(
     Effect.gen(function* () {
@@ -311,7 +343,7 @@ test("elib portless ls and events report live services and history from $PORTLES
 
 const Json = Schema.fromJsonString(Schema.Json)
 
-test("loopbackOnly allows loopback requests without Origin and rejects Origin or non-loopback Host with 403", () =>
+test("loopbackOnly allows loopback requests without Origin or from their own origin, and rejects other origins or a non-loopback Host with 403", () =>
   runTest(
     Effect.gen(function* () {
       const routes = [
@@ -344,7 +376,12 @@ test("loopbackOnly allows loopback requests without Origin and rejects Origin or
       const staticRoute = yield* answer("/static", { headers: { host: "localhost" } })
       expect(staticRoute.text).toBe("ok")
 
-      for (const origin of ["https://evil.example", "http://127.0.0.1:4318", "null", ""]) {
+      for (const [host, origin] of [["127.0.0.1:4318", "http://127.0.0.1:4318"], ["localhost:8080", "http://localhost:8080"]] as const) {
+        const response = yield* answer("/echo", { method: "POST", headers: { host, origin } })
+        expect(response.status).toBe(200)
+      }
+
+      for (const origin of ["https://evil.example", "http://127.0.0.1:4319", "https://127.0.0.1:4318", "null", ""]) {
         const response = yield* answer("/echo", { method: "POST", headers: { host: "127.0.0.1:4318", origin } })
         expect(response.status).toBe(403)
         const body = yield* json(response.text)

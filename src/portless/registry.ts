@@ -2,7 +2,7 @@ import type { Database } from "bun:sqlite"
 import { Array as Arr, Clock, Context, Effect, FileSystem, Layer, Option, type Scope, String as Str } from "effect"
 import { SecureRandom } from "effect/crypto"
 import { DEFAULT_EVENTS_LIMIT, EVENT_KIND_STALE, EVENT_KIND_STARTED, EVENT_KIND_STOPPED, PORTLESS_DIRECTORY_MODE, REGISTRY_FILE_MODE } from "./constants.ts"
-import { deleteService, insertEvent, isPidAlive, selectEvents, selectService, selectServices, upsertService, withDatabase } from "./database.ts"
+import { deleteService, insertEvent, isPidAlive, selectEvents, selectPort, selectService, selectServices, upsertPort, upsertService, withDatabase } from "./database.ts"
 import { RegistryError, type UrlFileError } from "./errors.ts"
 import { configuredDirectory, parentDirectory, registryPath, urlPath } from "./paths.ts"
 import type { RegistryEvent, ServiceEntry } from "./schema.ts"
@@ -22,6 +22,8 @@ export class Registry extends Context.Service<
     readonly register: (name: string, url: string) => Effect.Effect<void, RegistryError | UrlFileError, Scope.Scope>
     // The URL `name` is registered at; none when it is not, or its process is gone.
     readonly lookup: (name: string) => Effect.Effect<Option.Option<string>, RegistryError>
+    // The port `name` last registered on, alive or not; none when it never registered on one.
+    readonly lastPort: (name: string) => Effect.Effect<Option.Option<number>, RegistryError>
     // The live services, by name.
     readonly list: Effect.Effect<ReadonlyArray<ServiceEntry>, RegistryError>
     // Lifecycle and custom events, newest first.
@@ -51,9 +53,19 @@ const eventOf = (entry: ServiceEntry, kind: string, detail: string, at: number):
   at,
 })
 
+// The URL's explicit port; none for a URL on its scheme's default port.
+const portOf = (url: string): Option.Option<number> => {
+  const port = URL.parse(url)?.port ?? ""
+  return Option.map(Option.liftPredicate(port, Str.isNonEmpty), Number)
+}
+
 const started = (db: Database, entry: ServiceEntry) =>
   db.transaction(() => {
     upsertService(db, entry)
+    const port = portOf(entry.url)
+    if (Option.isSome(port)) {
+      upsertPort(db, entry.name, port.value)
+    }
     insertEvent(db, eventOf(entry, EVENT_KIND_STARTED, entry.url, entry.startedAt))
   })()
 
@@ -146,6 +158,8 @@ export const make = (fs: FileSystem.FileSystem, options: RegistryOptions = {}): 
     return Option.map(Arr.head(live), (entry) => entry.url)
   })
 
+  const lastPort = (name: string) => read(Option.none<number>(), (db) => selectPort(db, name)).pipe(Effect.withSpan("Registry.lastPort"))
+
   const list = keepLive(selectServices).pipe(Effect.withSpan("Registry.list"))
 
   const events = (filter: EventsFilter = {}) =>
@@ -159,7 +173,7 @@ export const make = (fs: FileSystem.FileSystem, options: RegistryOptions = {}): 
     })
   })
 
-  return Registry.of({ register, lookup, list, events, record })
+  return Registry.of({ register, lookup, lastPort, list, events, record })
 }
 
 const directoryFrom = (options: RegistryOptions): Effect.Effect<string> => {

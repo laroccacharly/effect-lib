@@ -22,6 +22,7 @@ Daemons also need one central place to register their live URL, prune crashed in
 - **Hybrid `.url` projection for QML/Quickshell:** QML cannot read SQLite directly, so `serveApp(name, app)` and `registry.register(name, url)` also atomically write `${url}\n` to `~/.portless/<name>.url` (`0o600`, temp file + rename) and remove it on scope close only if the inode still matches.
 - **Lifecycle logging:** `started` on registration, `stopped` on scope exit, and `stale` whenever a lookup or listing prunes a dead PID (`process.kill(pid, 0)` throws `ESRCH`). Services add their own events with `record`.
 - **One URL form:** a trailing slash is dropped on registration, so clients append paths like `/v1/settings` directly.
+- **Stable URL:** the registry keeps the port each name last registered on (`ports` table), after it stops. `serveApp` binds that port again, so a browser tab or bookmark on the URL survives a restart. On a first start, or when another process took the port meanwhile, the OS picks a new one, which becomes the name's port.
 - **Replacement safety:** Every registration generates a unique `instance_id` and records the `.url` inode. When an older process exits after a replacement has already started, its finalizer deletes only its own `instance_id` row and only its own `.url` inode, leaving the replacement intact.
 
 ### 2. Public API
@@ -35,13 +36,13 @@ import { HttpRouter } from "effect/http"
 import * as Portless from "effect-lib/portless"
 import { discover } from "effect-lib/portless/client"
 
-// Binds 127.0.0.1:0, mounts the app behind loopbackMiddleware, then registers "my-app" in SQLite and writes
+// Binds 127.0.0.1 at the port "my-app" used last (one the OS picks on its first start), mounts the app behind loopbackMiddleware, then registers "my-app" in SQLite and writes
 // ~/.portless/my-app.url. On shutdown the registration goes first, then the routes, then the server drains.
 const serverLayer = Portless.serveApp("my-app", HttpApiBuilder.layer(Api), { disableLogger: true }).pipe(
   Layer.provide(Portless.registryLayer())
 )
 
-// Bun options pass through `server`; hostname and port stay 127.0.0.1:0.
+// Bun options pass through `server`; hostname and port stay the library's.
 const uploadServer = Portless.serveApp("stt", HttpRouter.addAll(routes), {
   disableLogger: true,
   server: { maxRequestBodySize: 512 * 1024 * 1024, idleTimeout: 0 },
@@ -57,6 +58,7 @@ const serviceUrl = yield* discover("my-app", { overrideEnv: "MY_APP_URL" })
 // Inspection; dead PIDs are pruned on read.
 const url = yield* registry.lookup("my-app") // Option<string>
 const live = yield* registry.list
+const port = yield* registry.lastPort("my-app") // Option<number>, kept after it stops
 const recent = yield* registry.events({ name: "my-app", limit: 20 })
 yield* registry.record("my-app", "reload", "config updated")
 ```
@@ -89,7 +91,7 @@ HttpRouter.route("POST", "/v1/action", Portless.loopbackOnly(handler))
 ```
 
 Behavior:
-- Reject any request carrying an `Origin` header with `403` (`Cross-origin requests are not allowed`).
+- Reject a request whose `Origin` is not the server's own (`http://<Host>`) with `403` (`Cross-origin requests are not allowed`). A UI the server serves itself calls its API same-origin and passes; requests without an `Origin` pass.
 - Validate `Host` (when present) matches literal loopback (`127.0.0.1`, `localhost`, or `[::1]`, with optional `:port`); reject others with `403`.
 - Never add permissive `Access-Control-Allow-Origin: *` headers on guarded routes.
 

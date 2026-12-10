@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite"
-import { Effect, Option, Predicate, Schema } from "effect"
+import { Array as Arr, Effect, Option, Predicate, Schema } from "effect"
 import { REGISTRY_BUSY_TIMEOUT_MS } from "./constants.ts"
 import { RegistryError } from "./errors.ts"
 import { RegistryEvent, ServiceEntry } from "./schema.ts"
@@ -21,6 +21,10 @@ CREATE TABLE IF NOT EXISTS events (
   at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS events_name_id_idx ON events (name, id DESC);
+CREATE TABLE IF NOT EXISTS ports (
+  name TEXT PRIMARY KEY,
+  port INTEGER NOT NULL
+);
 `
 
 const SERVICE_COLUMNS = "name, instance_id AS instanceId, url, pid, started_at AS startedAt"
@@ -28,6 +32,7 @@ const EVENT_COLUMNS = "id, name, instance_id AS instanceId, kind, detail, at"
 
 const decodeServices = Schema.decodeUnknownSync(Schema.Array(ServiceEntry))
 const decodeEvents = Schema.decodeUnknownSync(Schema.Array(RegistryEvent))
+const decodePorts = Schema.decodeUnknownSync(Schema.Array(Schema.Struct({ port: Schema.Int })))
 
 // The registry's directory exists by now: the registry creates it, private, before opening it.
 const open = (path: string): Database => {
@@ -78,6 +83,14 @@ export const upsertService = (db: Database, entry: ServiceEntry): void => {
     entry.startedAt,
   ])
 }
+
+// The port `name` last listened on, kept after it stops so its next start binds it again.
+export const upsertPort = (db: Database, name: string, port: number): void => {
+  db.run("INSERT OR REPLACE INTO ports (name, port) VALUES (?, ?)", [name, port])
+}
+
+export const selectPort = (db: Database, name: string): Option.Option<number> =>
+  Option.map(Arr.head(decodePorts(db.query("SELECT port FROM ports WHERE name = ?").all(name))), (row) => row.port)
 
 // Deletes the row only while it is still this instance's, so a replacement's row survives; true when it did.
 export const deleteService = (db: Database, name: string, instanceId: string): boolean =>

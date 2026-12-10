@@ -12,13 +12,17 @@ const isLoopbackHost = (host: string): boolean => LOOPBACK_HOST.test(host)
 
 const forbidden = (message: string) => HttpServerResponse.jsonUnsafe({ message }, { status: FORBIDDEN_STATUS })
 
+// A page the server itself served, so its UI can call its API; another site's page sends a different Origin.
+const isSameOrigin = (origin: string, host: Option.Option<string>): boolean => Option.contains(Option.map(host, (value) => `http://${value}`), origin)
+
 const rejectionFor = (request: HttpServerRequest.HttpServerRequest): Option.Option<HttpServerResponse.HttpServerResponse> => {
-  if (request.headers["origin"] !== undefined) {
-    return Option.some(forbidden(CROSS_ORIGIN_MESSAGE))
-  }
-  const host = request.headers["host"]
-  if (host !== undefined && !isLoopbackHost(host)) {
+  const host = Option.fromUndefinedOr(request.headers["host"])
+  if (Option.isSome(host) && !isLoopbackHost(host.value)) {
     return Option.some(forbidden(NON_LOOPBACK_HOST_MESSAGE))
+  }
+  const origin = request.headers["origin"]
+  if (origin !== undefined && !isSameOrigin(origin, host)) {
+    return Option.some(forbidden(CROSS_ORIGIN_MESSAGE))
   }
   return Option.none()
 }
@@ -36,7 +40,8 @@ const runRouteHandler = <E, R>(
   return handler(request)
 }
 
-// Rejects requests with a browser Origin header or a non-loopback Host header with 403.
+// Rejects with 403 a cross-origin browser request, and a non-loopback Host header (DNS rebinding). Clients without an
+// Origin, and the pages the server serves itself, pass.
 export const loopbackOnly =
   <E = never, R = never>(handler: LoopbackHandler<E, R>) =>
   (request: HttpServerRequest.HttpServerRequest): Effect.Effect<HttpServerResponse.HttpServerResponse, E, R> =>

@@ -1,4 +1,6 @@
 export const LOCAL_HOST = "127.0.0.1"
+// Asks the OS for a free port.
+export const ANY_PORT = 0
 
 // ~/.portless, moved by $PORTLESS_DIR; it and every file in it are the user's alone.
 export const PORTLESS_DIR_NAME = ".portless"
