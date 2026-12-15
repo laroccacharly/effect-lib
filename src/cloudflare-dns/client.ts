@@ -54,6 +54,17 @@ const resolvingWith = (client: HttpClient.HttpClient, resolve: Resolve): HttpCli
 }
 
 /**
+ * The IPv4 address Cloudflare's DNS over HTTPS gives `hostname`, asked through the app's HttpClient: for a client that
+ * can't use `layer`, such as a browser given `--host-resolver-rules`. None when Cloudflare has no address or no answer
+ * in time.
+ */
+export const lookup = Effect.fnUntraced(function* lookup(hostname: string, options: CloudflareDnsOptions = {}) {
+  const client = yield* HttpClient.HttpClient
+  const resolve = yield* makeResolver(client, options.resolver ?? RESOLVER)
+  return yield* resolve(hostname)
+})
+
+/**
  * Bun's fetch HttpClient, resolving hosts through Cloudflare's DNS over HTTPS instead of the machine's resolver, which a
  * VPN may point at a server still caching "not found" from before a new domain existed. Answers are cached for their TTL.
  */

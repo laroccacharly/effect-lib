@@ -1,6 +1,6 @@
 import { afterAll, beforeEach, expect, test } from "bun:test"
-import { Array as Arr, Effect } from "effect"
-import { HttpClient } from "effect/http"
+import { Array as Arr, Effect, Option } from "effect"
+import { FetchHttpClient, HttpClient } from "effect/http"
 import * as CloudflareDns from "../src/cloudflare-dns/index.ts"
 import { isLive } from "./harness.ts"
 
@@ -89,3 +89,14 @@ test.skipIf(!live)("reaches a Cloudflare site at Cloudflare's address, checking 
     Effect.provide(CloudflareDns.layer()),
     Effect.runPromise
   ))
+
+// Through the app's own HttpClient, which reaches the local resolver.
+const lookup = (hostname: string) => CloudflareDns.lookup(hostname, { resolver: `http://127.0.0.1:${resolver.port}/dns-query` })
+
+test("looks up a host's address, and None for a host the resolver does not know", () =>
+  Effect.gen(function* () {
+    const known = yield* lookup("worker.test")
+    const unknown = yield* lookup("unknown.test")
+    expect(known).toEqual(Option.some("127.0.0.1"))
+    expect(unknown).toEqual(Option.none())
+  }).pipe(Effect.provide(FetchHttpClient.layer), Effect.runPromise))

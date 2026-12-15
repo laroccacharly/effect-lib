@@ -1,1 +1,1 @@
-export { layer, RESOLVER, type CloudflareDnsOptions } from "./client.ts"
+export { layer, lookup, RESOLVER, type CloudflareDnsOptions } from "./client.ts"
