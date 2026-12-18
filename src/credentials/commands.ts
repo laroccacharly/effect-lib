@@ -1,7 +1,8 @@
-import { Array as Arr, Console, Effect, Option, Predicate, Redacted, String as Str, type Terminal } from "effect"
+import { Array as Arr, Console, Effect, Option, Predicate, Redacted, type Stdio, String as Str, type Terminal } from "effect"
 import { Command, Flag, Prompt } from "effect/cli"
 import { CredentialsError, Keyring } from "./keyring.ts"
 import type { Found, SecretEntry } from "./secret.ts"
+import { readValue } from "./value-input.ts"
 
 export interface LoginOptions {
   // Never prompt: store what the environment has and fail listing the required secrets it lacks.
@@ -145,6 +146,33 @@ export const logout = Effect.fn("credentials.logout")(function* logout(
     }
     yield* Console.log(`No stored ${entry.name}`)
   }
+})
+
+export interface SetOptions {
+  // Read the value from standard input instead of prompting; one trailing newline is dropped.
+  readonly stdin?: boolean
+}
+
+// Stores a secret under `name` in the keyring, prompting without echoing it, or reading from stdin.
+export const set = Effect.fn("credentials.set")(function* set(
+  name: string,
+  options: SetOptions = {}
+): Effect.fn.Return<void, CredentialsError | Terminal.QuitError, Keyring | Prompt.Environment | Stdio.Stdio> {
+  const value = yield* readValue({ name, stdin: options.stdin })
+  const keyring = yield* Keyring
+  yield* keyring.set(name, value)
+  yield* Console.log(`Stored ${name} in the keyring`)
+})
+
+// Removes `name` from the keyring, reporting whether it was there.
+export const remove = Effect.fn("credentials.remove")(function* remove(
+  name: string
+): Effect.fn.Return<void, CredentialsError, Keyring> {
+  const keyring = yield* Keyring
+  if (!(yield* keyring.remove(name))) {
+    return yield* Console.log(`${name} was not in the keyring`)
+  }
+  yield* Console.log(`Removed ${name} from the keyring`)
 })
 
 export interface GenerateOptions {

@@ -1,4 +1,5 @@
-export { exists, generate, type GenerateOptions, type LoginOptions } from "./commands.ts"
+export { exists, generate, remove, set, type GenerateOptions, type LoginOptions, type SetOptions } from "./commands.ts"
+export { readValue, stdinFlag, type ReadValueInput } from "./value-input.ts"
 export {
   bunKeyring,
   CredentialsError,

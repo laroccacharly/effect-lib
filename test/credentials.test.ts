@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test"
 import { BunServices } from "@effect/platform-bun"
-import { Array as Arr, Config, ConfigProvider, Effect, Option, Redacted, Schema } from "effect"
+import { Array as Arr, type Cause, Config, ConfigProvider, Console, Effect, Layer, Option, Queue, Redacted, Schema, Stdio, Stream, Terminal } from "effect"
+import { Command } from "effect/cli"
 import {
   type Backend,
   bunKeyring,
@@ -18,6 +19,7 @@ import {
   secret,
   type Value,
 } from "../src/credentials/index.ts"
+import { keyringCommand } from "../src/keyring-command.ts"
 
 const ApiKey = secret("TEST_API_KEY", { label: "Test API key" })
 const Email = secret("TEST_EMAIL", { optional: true, sensitive: false, schema: Schema.String.check(Schema.isPattern(/^\S+@\S+$/u)) })
@@ -242,6 +244,110 @@ test("envOnlyLayer reads the environment only and refuses to store", () => {
     expect(missing.reason).toBe("missing")
     const refused = yield* resolveEnvOnly(Effect.flip(ApiKey.save("k")), {})
     expect(refused.message).toContain("set TEST_API_KEY in the environment")
+  }).pipe(Effect.runPromise)
+})
+
+const piped = (input: string | Uint8Array): Layer.Layer<Stdio.Stdio> => {
+  if (typeof input === "string") {
+    return piped(new TextEncoder().encode(input))
+  }
+  return Stdio.layerTest({ stdin: Stream.make(input) })
+}
+
+const charInput = (char: string): Terminal.UserInput => ({
+  input: Option.some(char),
+  key: { name: char, ctrl: false, meta: false, shift: false },
+})
+
+const returnKey: Terminal.UserInput = {
+  input: Option.some("\r"),
+  key: { name: "return", ctrl: false, meta: false, shift: false },
+}
+
+const typedInputs = (lines: ReadonlyArray<string>): ReadonlyArray<Terminal.UserInput> =>
+  Arr.flatMap(lines, (line) => [...Arr.map(Array.from(line), charInput), returnKey])
+
+// Mock terminal that replays keypresses and captures everything rendered by prompts.
+const testTerminal = (inputs: ReadonlyArray<Terminal.UserInput>, displayed: string[]): Layer.Layer<Terminal.Terminal> =>
+  Layer.succeed(
+    Terminal.Terminal,
+    Terminal.make({
+      columns: Effect.succeed(80),
+      rows: Effect.succeed(24),
+      size: Effect.gen(function* () {
+        const queue = yield* Queue.sliding<Terminal.Size, Cause.Done>(1)
+        yield* Queue.offer(queue, { columns: 80, rows: 24 })
+        return queue
+      }),
+      readInput: Effect.gen(function* () {
+        const queue = yield* Queue.unbounded<Terminal.UserInput, Cause.Done>()
+        yield* Queue.offerAll(queue, inputs)
+        yield* Queue.end(queue)
+        return queue
+      }),
+      readLine: Effect.fail(new Terminal.QuitError({})),
+      display: (text) =>
+        Effect.sync(() => {
+          displayed.push(text)
+        }),
+    })
+  )
+
+test("`elib keyring set` prompts without echoing the secret and rejects blank answers", () => {
+  const keyring = memoryKeyring()
+  const displayed: string[] = []
+  const cli = Command.runWith(keyringCommand, { version: "test" })
+  const program = Effect.gen(function* () {
+    yield* cli(["set", "MY_API_KEY"])
+    const stored = yield* keyring.get("MY_API_KEY")
+    const rendered = Arr.join(displayed, "")
+    expect(stored).toEqual(Option.some("super-secret-value"))
+    expect(rendered).not.toContain("super-secret-value")
+    expect(rendered).toContain("MY_API_KEY")
+    expect(rendered).toContain("required")
+  })
+  const testLayer = Layer.mergeAll(layer(keyring), testTerminal(typedInputs(["", "super-secret-value"]), displayed)).pipe(
+    Layer.provideMerge(BunServices.layer)
+  )
+  return program.pipe(Effect.provide(testLayer), Effect.runPromise)
+})
+
+test("`elib keyring set --stdin` and `remove` store piped values, validate input, and delete entries", () => {
+  const keyring = memoryKeyring()
+  const lines: string[] = []
+  const captureConsole = { ...globalThis.console, log: (...args: ReadonlyArray<string>) => void lines.push(Arr.join(args, " ")) }
+  const cli = Command.runWith(keyringCommand, { version: "test" })
+  const runCli = (args: ReadonlyArray<string>, stdin: string | Uint8Array = "") => {
+    const testLayer = Layer.mergeAll(piped(stdin), layer(keyring), Layer.succeed(Console.Console, captureConsole)).pipe(
+      Layer.provideMerge(BunServices.layer)
+    )
+    return cli(args).pipe(Effect.provide(testLayer))
+  }
+
+  return Effect.gen(function* () {
+    yield* runCli(["set", "PIPED_KEY", "--stdin"], "from-a-pipe\n")
+    const first = yield* keyring.get("PIPED_KEY")
+    expect(first).toEqual(Option.some("from-a-pipe"))
+
+    yield* runCli(["set", "PIPED_KEY", "--stdin"], "\uFEFFupdated-secret\r\n")
+    const updated = yield* keyring.get("PIPED_KEY")
+    expect(updated).toEqual(Option.some("\uFEFFupdated-secret"))
+    expect(Arr.join(lines, "\n")).not.toContain("from-a-pipe")
+    expect(Arr.join(lines, "\n")).not.toContain("updated-secret")
+
+    const empty = yield* Effect.flip(runCli(["set", "EMPTY", "--stdin"], "\n"))
+    expect(Schema.is(CredentialsError)(empty) && empty.reason).toBe("invalid")
+
+    const malformed = yield* Effect.flip(runCli(["set", "MALFORMED", "--stdin"], new Uint8Array([0xff])))
+    expect(Schema.is(CredentialsError)(malformed) && malformed.reason).toBe("invalid")
+
+    yield* runCli(["remove", "PIPED_KEY"])
+    const removed = yield* keyring.get("PIPED_KEY")
+    expect(removed).toEqual(Option.none())
+    expect(lines).toContain("Removed PIPED_KEY from the keyring")
+
+    yield* runCli(["remove", "PIPED_KEY"])
+    expect(lines).toContain("PIPED_KEY was not in the keyring")
   }).pipe(Effect.runPromise)
 })
 
