@@ -1,11 +1,20 @@
 import { expect, test } from "bun:test"
 import { Array as Arr, Effect, FileSystem, Path } from "effect"
 import { install, stableBun, unitPath } from "../src/systemd/index.ts"
-import { unitFile } from "../src/systemd/unit.ts"
+import { execStart as serviceArgv, unitFile } from "../src/systemd/unit.ts"
 import { isLive, runBun, runTest, spawnBun, waitForFile } from "./harness.ts"
 
-const config = { name: "bot", description: "Bot" } as const
+const config = { name: "bot", description: "Bot", run: Effect.void } as const
 const execStart = ["/opt/bun", "/repo/src/cli.ts", "service", "run"] as const
+
+test("standalone services run the executable directly", () => {
+  const argv = serviceArgv("/my dir/bot")
+  expect(unitFile(config, argv)).toContain('ExecStart="/my dir/bot" service run\n')
+})
+
+test("source services run the CLI entrypoint through Bun", () => {
+  expect(serviceArgv("/opt/bun", "/repo/src/cli.ts")).toEqual(execStart)
+})
 
 test("renders defaults", () => {
   expect(unitFile(config, execStart)).toBe(`[Unit]
@@ -26,10 +35,10 @@ test("applies overrides and extra directives", () => {
   const unit = unitFile(
     {
       ...config,
-    environment: { PATH: "/a:/b" },
-    restart: "always",
-    restartSec: 5,
-    wantedBy: "graphical-session.target",
+      environment: { PATH: "/a:/b" },
+      restart: "always",
+      restartSec: 5,
+      wantedBy: "graphical-session.target",
       extra: { unit: { After: "network-online.target" } },
     },
     execStart
@@ -98,15 +107,14 @@ test("stableBun fails when every bun on PATH is a versioned install", () =>
 
 const fixtureCli = Bun.fileURLToPath(new URL("fixtures/service-cli.ts", import.meta.url))
 
-test("install refuses both run and the deprecated script", () =>
+test("install refuses a tailscalePort without a server port", () =>
   runTest(
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
       const path = yield* Path.Path
       const unitDir = yield* fs.makeTempDirectoryScoped({ prefix: "units-" })
-      // oxlint-disable-next-line typescript/no-deprecated -- checks the deprecated option is still refused alongside run
-      const error = yield* Effect.flip(install({ ...config, unitDir, run: Effect.void, script: "/repo/src/cli.ts" }))
-      expect(error.message).toBe("pass run or the deprecated script, not both")
+      const error = yield* Effect.flip(install({ ...config, unitDir, tailscalePort: 8443 }))
+      expect(error.message).toBe("tailscalePort needs port, the server port it publishes")
       const written = yield* fs.exists(path.join(unitDir, "bot.service"))
       expect(written).toBe(false)
     })
@@ -137,7 +145,7 @@ test.skipIf(!isLive)("live: systemd runs the Effect through bun <Bun.main> servi
       const directory = yield* fs.makeTempDirectoryScoped()
       const liveMarker = path.join(directory, "live-marker")
       const fixture = (...args: string[]) => runBun([fixtureCli, "service", ...args], { SERVICE_NAME: liveName, MARKER_PATH: liveMarker })
-      const unit = unitPath({ name: liveName, description: "" })
+      const unit = unitPath({ ...config, name: liveName })
       yield* Effect.addFinalizer(() => fixture("uninstall").pipe(Effect.ignore))
 
       const installed = yield* fixture("install")

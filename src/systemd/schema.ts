@@ -1,4 +1,4 @@
-import { type Effect, Option } from "effect"
+import type { Effect } from "effect"
 
 export type Restart = "no" | "always" | "on-success" | "on-failure" | "on-abnormal" | "on-abort" | "on-watchdog"
 
@@ -6,14 +6,9 @@ export interface ServiceConfig<E = never, R = never> {
   // The unit is `<name>.service`.
   readonly name: string
   readonly description: string
-  // What the service runs. A process systemd starts cannot receive a function, so the unit runs
-  // `bun <Bun.main> service run`: the CLI that installed it, through the `run` subcommand serviceCommand adds.
+  // The unit calls the installing CLI's `service run`, directly for standalone executables or through Bun for source scripts.
   // Mount serviceCommand on the top-level command for that path to resolve.
-  readonly run?: Effect.Effect<void, E, R>
-  /** @deprecated Pass `run`, the Effect the service runs, instead of a script and its arguments. */
-  readonly script?: string
-  /** @deprecated Pass `run`, the Effect the service runs, instead of a script and its arguments. */
-  readonly args?: readonly string[]
+  readonly run: Effect.Effect<void, E, R>
   // Added to the user manager's environment, not your shell's; only for what the service needs, e.g. a minimal PATH.
   // Keep secrets out: the unit is a plain file, so use extra.service.EnvironmentFile with a 0o600 file instead.
   readonly environment?: Readonly<Record<string, string>>
@@ -39,8 +34,3 @@ export interface ServiceConfig<E = never, R = never> {
     readonly install?: Readonly<Record<string, string>>
   }
 }
-
-// The deprecated script and its arguments, which the library still honors until consumers pass run.
-export const deprecatedScript = <E, R>(config: ServiceConfig<E, R>): Option.Option<readonly [string, ReadonlyArray<string>]> =>
-  // oxlint-disable-next-line typescript/no-deprecated -- the one place the library reads its own deprecated option
-  Option.map(Option.fromUndefinedOr(config.script), (script) => [script, config.args ?? []] as const)

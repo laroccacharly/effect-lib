@@ -19,6 +19,7 @@ import {
   secret,
   type Value,
 } from "../src/credentials/index.ts"
+import { freshRuntime } from "../src/credentials/keyring.ts"
 import { keyringCommand } from "../src/keyring-command.ts"
 
 const ApiKey = secret("TEST_API_KEY", { label: "Test API key" })
@@ -349,6 +350,15 @@ test("`elib keyring set --stdin` and `remove` store piped values, validate input
     yield* runCli(["remove", "PIPED_KEY"])
     expect(lines).toContain("PIPED_KEY was not in the keyring")
   }).pipe(Effect.runPromise)
+})
+
+test("fresh processes use the current Bun unless the app is standalone", () => {
+  expect(freshRuntime(false, "/opt/bun", () => "/bin/bun")).toEqual({ executable: "/opt/bun" })
+  expect(freshRuntime(true, "/opt/app", () => "/bin/bun")).toEqual({ executable: "/bin/bun" })
+})
+
+test("classic standalone builds can use their embedded CLI without Bun on PATH", () => {
+  expect(freshRuntime(true, "/opt/app", () => null)).toEqual({ executable: "/opt/app", env: { BUN_BE_BUN: "1" } })
 })
 
 // Touches the real OS keyring, under its own service: CREDENTIALS_SMOKE=1 bun test credentials

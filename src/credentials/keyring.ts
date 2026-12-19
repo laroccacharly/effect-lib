@@ -59,11 +59,24 @@ const FreshRequest = Schema.fromJsonString(
 )
 type FreshRequest = typeof FreshRequest.Type
 
+// AOT and trimmed binaries lack the Bun CLI. Classic builds can still run without Bun on PATH.
+export const freshRuntime = (standalone: boolean, execPath: string, findBun: () => string | null) => {
+  if (!standalone) {
+    return { executable: execPath }
+  }
+  const bun = findBun()
+  if (bun !== null) {
+    return { executable: bun }
+  }
+  return { executable: execPath, env: { BUN_BE_BUN: "1" } }
+}
+
 const runFresh = (request: string) =>
   backendCall(() => {
-    // BUN_BE_BUN makes a `bun build --compile` binary act as bun. The request goes over stdin, so a value never shows in argv.
-    const child = Bun.spawn([process.execPath, "-e", freshScript], {
-      env: { ...process.env, BUN_BE_BUN: "1" },
+    const runtime = freshRuntime(Bun.isStandaloneExecutable, process.execPath, () => Bun.which("bun"))
+    // Keep the request on stdin so the secret never appears in argv.
+    const child = Bun.spawn([runtime.executable, "-e", freshScript], {
+      env: { ...process.env, ...runtime.env },
       stdin: new Blob([request]),
       stdout: "pipe",
       stderr: "pipe",

@@ -2,8 +2,8 @@ import { Array as Arr, Config, Effect, FileSystem, Option, Schema, String as Str
 import { ChildProcess, type ChildProcessSpawner } from "effect/process"
 import { runToEnd } from "../shared/process.ts"
 import type { TailscaleError } from "../tailscale/tailscale.ts"
-import { bunCandidates, isAbsolutePath, unitDirectory } from "./paths.ts"
-import { deprecatedScript, type ServiceConfig } from "./schema.ts"
+import { bunCandidates, unitDirectory } from "./paths.ts"
+import type { ServiceConfig } from "./schema.ts"
 import { logServiceUrls, publishOnTailnet, unpublishFromTailnet } from "./tailnet.ts"
 import { execStart, startsAtLogin, unitFile, unitName, unitPath } from "./unit.ts"
 
@@ -61,22 +61,18 @@ export const stableBun = Effect.fn("stableBun")(function* stableBun(
   })
 })
 
-// Exactly one of run and the deprecated script.
 const validateConfig = <E, R>(config: ServiceConfig<E, R>): Effect.Effect<void, SystemdServiceError> => {
-  const script = deprecatedScript(config)
-  if (config.run !== undefined && Option.isSome(script)) {
-    return Effect.fail(new SystemdServiceError({ message: "pass run or the deprecated script, not both" }))
-  }
-  if (config.run === undefined && Option.isNone(script)) {
-    return Effect.fail(new SystemdServiceError({ message: "pass run, the Effect the service runs" }))
-  }
   if (config.tailscalePort !== undefined && config.port === undefined) {
     return Effect.fail(new SystemdServiceError({ message: "tailscalePort needs port, the server port it publishes" }))
   }
-  if (Option.isSome(script) && !isAbsolutePath(script.value[0])) {
-    return Effect.fail(new SystemdServiceError({ message: `script must be an absolute path, got ${script.value[0]}` }))
-  }
   return Effect.void
+}
+
+const serviceArgv = () => {
+  if (Bun.isStandaloneExecutable) {
+    return Effect.succeed(execStart(process.execPath))
+  }
+  return stableBun().pipe(Effect.map((bun) => execStart(bun, Bun.main)))
 }
 
 const writeUnit = Effect.fn("writeUnit")(function* writeUnit<E, R>(
@@ -84,9 +80,9 @@ const writeUnit = Effect.fn("writeUnit")(function* writeUnit<E, R>(
 ): Effect.fn.Return<void, SystemdServiceError, Services> {
   const fs = yield* FileSystem.FileSystem
   const path = unitPath(config)
-  const bun = yield* stableBun()
+  const argv = yield* serviceArgv()
   yield* fs.makeDirectory(unitDirectory(path), { recursive: true }).pipe(
-    Effect.andThen(fs.writeFileString(path, unitFile(config, execStart(config, bun, Bun.main)))),
+    Effect.andThen(fs.writeFileString(path, unitFile(config, argv))),
     Effect.mapError((cause) => new SystemdServiceError({ message: `could not write ${path}: ${cause.message}` }))
   )
   yield* systemctl(["daemon-reload"])

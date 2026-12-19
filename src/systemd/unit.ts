@@ -1,6 +1,6 @@
 import { Array as Arr, Option, Record as Rec, String as Str } from "effect"
 import { unitFileName, unitFilePath } from "./paths.ts"
-import { deprecatedScript, type ServiceConfig } from "./schema.ts"
+import type { ServiceConfig } from "./schema.ts"
 
 // serviceCommand is mounted under this name, and the unit calls its run subcommand.
 export const serviceCommandName = "service"
@@ -36,14 +36,11 @@ const installSection = <E, R>(config: ServiceConfig<E, R>) => {
   return [section("Install", [["WantedBy", config.wantedBy ?? "default.target"]], config.extra?.install)]
 }
 
-// The deprecated script, or the CLI's run subcommand; `bun` is the runtime's absolute path, as stableBun resolves it.
-export const execStart = <E, R>(config: ServiceConfig<E, R>, bun: string, main: string): readonly string[] =>
-  Option.match(deprecatedScript(config), {
-    onNone: () => [bun, main, serviceCommandName, runCommandName],
-    onSome: ([script, args]) => [bun, script, ...args],
-  })
+// A standalone CLI needs no entrypoint, even when compiled in place from a script on disk.
+export const execStart = (executable: string, main?: string): readonly string[] =>
+  [executable, ...Option.toArray(Option.fromUndefinedOr(main)), serviceCommandName, runCommandName]
 
-// `execStart` is the full argv, starting with the runtime's absolute path.
+// `execStart` is the full argv, starting with the executable's absolute path.
 export const unitFile = <E, R>(config: ServiceConfig<E, R>, execStart: readonly string[]): string =>
   `${Arr.join([
     section("Unit", [["Description", escapeSpecifiers(config.description)]], config.extra?.unit),

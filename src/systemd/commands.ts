@@ -4,15 +4,6 @@ import { install, reinstall, status, uninstall } from "./service.ts"
 import { printServiceUrl } from "./tailnet.ts"
 import { runCommandName, serviceCommandName, unitName } from "./unit.ts"
 
-// What the unit runs; the deprecated script config has nothing to run here.
-const runCommand = <E, R>(config: ServiceConfig<E, R>) => {
-  const run = config.run
-  if (run === undefined) {
-    return []
-  }
-  return [Command.make(runCommandName, {}, () => run).pipe(Command.withDescription("Run the service in the foreground, as its unit does"))]
-}
-
 const qrFlag = Flag.Boolean("qr").pipe(Flag.withDefault(true), Flag.withDescription("Also draw the URL as a QR code; --no-qr prints only the URL"))
 
 // Only for a service with a server port.
@@ -29,7 +20,7 @@ const urlCommand = <E, R>(config: ServiceConfig<E, R>) => {
 }
 
 // A `service` command with install, reinstall, uninstall, status and run subcommands, and url when it has a port.
-// Mount it on the top-level command: the unit calls `bun <Bun.main> service run`.
+// Mount it on the top-level command: the unit calls this CLI with `service run`.
 export const serviceCommand = <E, R>(config: ServiceConfig<E, R>) => {
   const unit = unitName(config)
   return Command.make(serviceCommandName).pipe(
@@ -40,7 +31,7 @@ export const serviceCommand = <E, R>(config: ServiceConfig<E, R>) => {
       Command.make("uninstall", {}, () => uninstall(config)).pipe(Command.withDescription(`Stop, disable and remove ${unit}`)),
       Command.make("status", {}, () => status(config)).pipe(Command.withDescription(`Show whether ${unit} is running, with its latest log lines`)),
       ...urlCommand(config),
-      ...runCommand(config),
+      Command.make(runCommandName, {}, () => config.run).pipe(Command.withDescription("Run the service in the foreground, as its unit does")),
     ])
   )
 }
