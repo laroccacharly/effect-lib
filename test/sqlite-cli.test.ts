@@ -75,7 +75,7 @@ test("refuses writes and reports SQLite's reason without a stack trace", () =>
   runTest(
     Effect.gen(function* () {
       const { fs, database, missing, output } = yield* setup
-      const write = yield* failure(database, "DELETE FROM notes", output)
+      const write = yield* failure(database, "WITH one AS (SELECT 1) DELETE FROM notes", output)
       const badColumn = yield* failure(database, "SELECT nope", output)
       const noDatabase = yield* failure(missing, "SELECT 1", output)
       const created = yield* Effect.all([fs.exists(missing), fs.exists(output)])
@@ -84,5 +84,20 @@ test("refuses writes and reports SQLite's reason without a stack trace", () =>
       expect(badColumn).toContain("no such column: nope")
       expect(noDatabase).toContain(`Query on ${missing} failed: unable to open database file`)
       expect(created).toEqual([false, false])
+    })
+  ))
+
+test("a query cannot create a file through VACUUM INTO, alone or after another statement", () =>
+  runTest(
+    Effect.gen(function* () {
+      const { fs, database, output } = yield* setup
+      const copy = `${database}.copy`
+      const alone = yield* failure(database, `VACUUM INTO '${copy}'`, output)
+      const commented = yield* failure(database, `/* SELECT */ VACUUM INTO '${copy}'`, output)
+      yield* runBun([cli, "app", database, "sql", `SELECT 1; VACUUM INTO '${copy}'`, "-o", output], {})
+      const copied = yield* fs.exists(copy)
+      expect(alone).toContain("must start with SELECT or WITH")
+      expect(commented).toContain("must start with SELECT or WITH")
+      expect(copied).toBe(false)
     })
   ))

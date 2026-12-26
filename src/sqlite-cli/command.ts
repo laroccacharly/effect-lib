@@ -4,8 +4,9 @@ import { writeCsv } from "./csv.ts"
 import { defaultCsvPath } from "./paths.ts"
 import { queryReadonly } from "./query.ts"
 import type { SqlCommandConfig } from "./schema.ts"
+import { requireReadQuery } from "./validate.ts"
 
-const queryArgument = Argument.String("query").pipe(Argument.withDescription("SQL query to run"))
+const queryArgument = Argument.String("query").pipe(Argument.withDescription("SQL query to run, starting with SELECT or WITH"))
 
 const summary = (rowCount: number, file: string): string => {
   if (rowCount === 0) {
@@ -33,4 +34,7 @@ export const sqlCommand = ({ name, filename }: SqlCommandConfig) =>
       yield* writeCsv(file, rows)
       yield* Console.log(summary(rows.length, file))
     })
-  ).pipe(Command.withDescription(`Run a read-only SQL query on ${filename} and write the result as CSV`))
+  ).pipe(
+    Command.validate(({ query }) => requireReadQuery(query)),
+    Command.withDescription(`Run a read-only SQL query on ${filename} and write the result as CSV`)
+  )
