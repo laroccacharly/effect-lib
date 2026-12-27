@@ -10,7 +10,7 @@ const live = isLive
 // The Worker: answers the Host header it was sent, and the query.
 const worker = Bun.serve({ port: 0, fetch: (request) => new Response(`${request.headers.get("host")}${new URL(request.url).search}`) })
 
-// A DNS over HTTPS server that knows worker.test at 127.0.0.1, and new.test from the second time it is asked.
+// A DNS over HTTPS server that knows worker.test at 127.0.0.1, new.test from the second time it is asked, and fails on broken.test.
 const asked: Array<string> = []
 const knows = (name: string) => name === "worker.test" || (name === "new.test" && Arr.filter(asked, (earlier) => earlier === name).length > 1)
 const resolver = Bun.serve({
@@ -18,6 +18,9 @@ const resolver = Bun.serve({
   fetch: (request) => {
     const name = new URL(request.url).searchParams.get("name") ?? ""
     asked.push(name)
+    if (name === "broken.test") {
+      return new Response("resolver down", { status: 500 })
+    }
     if (!knows(name)) {
       return Response.json({ Status: 3 })
     }
@@ -64,11 +67,13 @@ test("asks the resolver once per host while its answer's TTL lasts", () =>
     })
   ))
 
-test("asks again after a miss, so a domain created a moment later resolves", () =>
+test("fails with a transport error on NXDOMAIN without falling back, and resolves once the record appears", () =>
   run(
     Effect.gen(function* () {
-      // The machine's resolver, which the miss falls back to, may take long to fail: the first request isn't waited for.
-      yield* text(`http://new.test:${worker.port}/`).pipe(Effect.timeout("200 millis"), Effect.ignore)
+      const error = yield* text(`http://new.test:${worker.port}/`).pipe(Effect.flip)
+      expect(error._tag).toBe("HttpClientError")
+      expect(error.reason._tag).toBe("TransportError")
+      expect(error.reason.description).toContain("NXDOMAIN")
       const answered = yield* text(`http://new.test:${worker.port}/`)
       expect(answered).toBe(`new.test:${worker.port}`)
       expect(asked).toEqual(["new.test", "new.test"])
@@ -93,10 +98,12 @@ test.skipIf(!live)("reaches a Cloudflare site at Cloudflare's address, checking 
 // Through the app's own HttpClient, which reaches the local resolver.
 const lookup = (hostname: string) => CloudflareDns.lookup(hostname, { resolver: `http://127.0.0.1:${resolver.port}/dns-query` })
 
-test("looks up a host's address, and None for a host the resolver does not know", () =>
+test("looks up a host's address, and None for NXDOMAIN or an unavailable resolver", () =>
   Effect.gen(function* () {
     const known = yield* lookup("worker.test")
     const unknown = yield* lookup("unknown.test")
+    const broken = yield* lookup("broken.test")
     expect(known).toEqual(Option.some("127.0.0.1"))
     expect(unknown).toEqual(Option.none())
+    expect(broken).toEqual(Option.none())
   }).pipe(Effect.provide(FetchHttpClient.layer), Effect.runPromise))

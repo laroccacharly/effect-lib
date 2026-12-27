@@ -1,7 +1,7 @@
 import { isIP } from "node:net"
 import { Effect, Layer, Option, String as Str } from "effect"
-import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
-import { makeResolver } from "./resolver.ts"
+import { FetchHttpClient, HttpClient, HttpClientError, HttpClientRequest } from "effect/http"
+import { makeResolver, type Resolution } from "./resolver.ts"
 
 // Cloudflare's DNS over HTTPS, reached by address, so finding it needs no resolver.
 export const RESOLVER = "https://1.1.1.1/dns-query"
@@ -11,7 +11,7 @@ export interface CloudflareDnsOptions {
   readonly resolver?: string
 }
 
-type Resolve = (hostname: string) => Effect.Effect<Option.Option<string>>
+type Resolve = (hostname: string) => Effect.Effect<Resolution>
 
 // Addresses and localhost are the machine's to reach.
 const isAddressOrLocalhost = (hostname: string) =>
@@ -34,18 +34,27 @@ const checkingCertificateFor = (hostname: string) => <A, E, R>(effect: Effect.Ef
     })
   )
 
-// Sends `request` to the address `resolve` gives its host; through the machine's resolver when it gives none.
+// Sends `request` to the address `resolve` gives its host. Falls back to the machine's resolver only when Cloudflare
+// DNS is unavailable; NXDOMAIN fails without touching the machine's resolver so its negative cache isn't poisoned.
 const executeAtResolvedAddress = (client: HttpClient.HttpClient, resolve: Resolve) =>
   Effect.fnUntraced(function* executeAtResolvedAddress(request: HttpClientRequest.HttpClientRequest) {
     const url = URL.parse(request.url)
     if (url === null || isAddressOrLocalhost(url.hostname)) {
       return yield* client.execute(request)
     }
-    const address = yield* resolve(url.hostname)
-    if (Option.isNone(address)) {
+    const resolution = yield* resolve(url.hostname)
+    if (resolution._tag === "NotFound") {
+      return yield* new HttpClientError.HttpClientError({
+        reason: new HttpClientError.TransportError({
+          request,
+          description: `${url.hostname} has no DNS record (NXDOMAIN)`,
+        }),
+      })
+    }
+    if (resolution._tag === "Unavailable") {
       return yield* client.execute(request)
     }
-    return yield* client.execute(atAddress(request, url, address.value)).pipe(checkingCertificateFor(url.hostname))
+    return yield* client.execute(atAddress(request, url, resolution.address)).pipe(checkingCertificateFor(url.hostname))
   })
 
 const resolvingWith = (client: HttpClient.HttpClient, resolve: Resolve): HttpClient.HttpClient => {
@@ -61,7 +70,11 @@ const resolvingWith = (client: HttpClient.HttpClient, resolve: Resolve): HttpCli
 export const lookup = Effect.fnUntraced(function* lookup(hostname: string, options: CloudflareDnsOptions = {}) {
   const client = yield* HttpClient.HttpClient
   const resolve = yield* makeResolver(client, options.resolver ?? RESOLVER)
-  return yield* resolve(hostname)
+  const resolution = yield* resolve(hostname)
+  if (resolution._tag === "Found") {
+    return Option.some(resolution.address)
+  }
+  return Option.none<string>()
 })
 
 /**
