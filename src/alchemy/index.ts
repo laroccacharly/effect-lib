@@ -18,8 +18,8 @@ export const encryptedState = localState().pipe(
   Layer.provide(
     // oxlint-disable-next-line ts-lint/no-layer-unwrap -- alchemy's passphraseEncryption takes the resolved passphrase as a plain argument.
     Layer.unwrap(StatePassphrase.resolve.pipe(Effect.map((passphrase) => passphraseEncryption({ passphrase })))).pipe(
-      Layer.provide(layer(defaultKeyring()))
-    )
+      Layer.provide(layer(defaultKeyring())),
+    ),
   ),
-  Layer.orDie
+  Layer.orDie,
 )

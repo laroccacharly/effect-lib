@@ -21,13 +21,17 @@ export interface TestRegistry {
   readonly fakeService: (name: string, url: string) => Effect.Effect<void, UrlFileError, FileSystem.FileSystem>
 }
 
-const readUrl = (name: string, directory: string) => Effect.sync(() => Option.fromNullOr(readServiceUrl(name, { directory })))
+const readUrl = (name: string, directory: string) =>
+  Effect.sync(() => Option.fromNullOr(readServiceUrl(name, { directory })))
 
 const waitForServiceIn = (directory: string) =>
-  Effect.fn("portless.waitForService")(function* (name: string, timeout: Duration.Input = WAIT_FOR_SERVICE_TIMEOUT): Effect.fn.Return<string, ServiceNotRunning> {
+  Effect.fn("portless.waitForService")(function* (
+    name: string,
+    timeout: Duration.Input = WAIT_FOR_SERVICE_TIMEOUT,
+  ): Effect.fn.Return<string, ServiceNotRunning> {
     const url = yield* readUrl(name, directory).pipe(
       Effect.repeat({ schedule: Schedule.spaced(WAIT_FOR_SERVICE_INTERVAL), until: Option.isSome }),
-      Effect.timeoutOption(timeout)
+      Effect.timeoutOption(timeout),
     )
     const found = Option.flatten(url)
     if (Option.isNone(found)) {

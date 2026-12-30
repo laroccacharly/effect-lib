@@ -14,9 +14,14 @@ const forbidden = (message: string) => HttpServerResponse.jsonUnsafe({ message }
 
 // A page the server itself served, so its UI can call its API; another site's page sends a different Origin.
 const isSameOrigin = (origin: string, host: Option.Option<string>): boolean =>
-  host.pipe(Option.map((value) => `http://${value}`), Option.contains(origin))
+  host.pipe(
+    Option.map((value) => `http://${value}`),
+    Option.contains(origin),
+  )
 
-const rejectionFor = (request: HttpServerRequest.HttpServerRequest): Option.Option<HttpServerResponse.HttpServerResponse> => {
+const rejectionFor = (
+  request: HttpServerRequest.HttpServerRequest,
+): Option.Option<HttpServerResponse.HttpServerResponse> => {
   const host = Option.fromUndefinedOr(request.headers["host"])
   if (Option.isSome(host) && !isLoopbackHost(host.value)) {
     return Option.some(forbidden(NON_LOOPBACK_HOST_MESSAGE))
@@ -30,7 +35,7 @@ const rejectionFor = (request: HttpServerRequest.HttpServerRequest): Option.Opti
 
 const runRouteHandler = <E, R>(
   handler: LoopbackHandler<E, R>,
-  request: HttpServerRequest.HttpServerRequest
+  request: HttpServerRequest.HttpServerRequest,
 ): Effect.Effect<HttpServerResponse.HttpServerResponse, E, R> => {
   if (HttpServerResponse.isHttpServerResponse(handler)) {
     return Effect.succeed(handler)
@@ -53,6 +58,6 @@ export const loopbackOnly =
 
 // `loopbackOnly` for a whole app: `HttpRouter.serve(routes, { middleware: loopbackMiddleware })`.
 export const loopbackMiddleware = <E, R>(
-  app: Effect.Effect<HttpServerResponse.HttpServerResponse, E, R>
+  app: Effect.Effect<HttpServerResponse.HttpServerResponse, E, R>,
 ): Effect.Effect<HttpServerResponse.HttpServerResponse, E, R | HttpServerRequest.HttpServerRequest> =>
   HttpServerRequest.HttpServerRequest.use(loopbackOnly(app))

@@ -41,7 +41,10 @@ const inDirectory =
   <A, E>(effect: Effect.Effect<A, E, State>) =>
     effect.pipe(
       Effect.provide(encryptedState),
-      Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnvRecord({ ALCHEMY_DIR: directory, ALCHEMY_STATE_PASSPHRASE: "passphrase" }))
+      Effect.provideService(
+        ConfigProvider.ConfigProvider,
+        ConfigProvider.fromEnvRecord({ ALCHEMY_DIR: directory, ALCHEMY_STATE_PASSPHRASE: "passphrase" }),
+      ),
     )
 
 test("encrypts the secrets it keeps under ALCHEMY_STATE_PASSPHRASE, and reads them back", () =>
@@ -56,5 +59,5 @@ test("encrypts the secrets it keeps under ALCHEMY_STATE_PASSPHRASE, and reads th
       expect(secret).toBe("api-key-value")
       const stateFile = yield* fs.readFileString(path.join(directory, "state", scope.stack, scope.stage, "Worker.json"))
       expect(stateFile).not.toContain("api-key-value")
-    })
+    }),
   ))

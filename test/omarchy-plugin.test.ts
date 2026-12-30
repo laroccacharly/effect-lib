@@ -37,9 +37,14 @@ const setUp = Effect.gen(function* () {
   const checkout = path.join(temp, "checkout")
   yield* fs.makeDirectory(bin)
   yield* fs.makeDirectory(checkout)
-  const manifest = yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Struct({ id: Schema.String, name: Schema.String })))({ id: "widget", name: "Widget" })
+  const manifest = yield* Schema.encodeEffect(
+    Schema.fromJsonString(Schema.Struct({ id: Schema.String, name: Schema.String })),
+  )({ id: "widget", name: "Widget" })
   yield* fs.writeFileString(path.join(checkout, "manifest.json"), manifest)
-  for (const [name, script] of [["omarchy", OMARCHY], ["omarchy-shell", OMARCHY_SHELL]] as const) {
+  for (const [name, script] of [
+    ["omarchy", OMARCHY],
+    ["omarchy-shell", OMARCHY_SHELL],
+  ] as const) {
     yield* fs.writeFileString(path.join(bin, name), script)
     yield* fs.chmod(path.join(bin, name), 0o755)
   }
@@ -59,15 +64,18 @@ process.env["PLUGINS"] = pluginsDir
 // oxlint-disable-next-line effecttsgo/process-env -- where the fakes keep what is enabled
 process.env["STATE"] = state
 
-const inTemp = <A, E>(effect: (fs: FileSystem.FileSystem) => Effect.Effect<A, E>) => runTest(FileSystem.FileSystem.use(effect))
+const inTemp = <A, E>(effect: (fs: FileSystem.FileSystem) => Effect.Effect<A, E>) =>
+  runTest(FileSystem.FileSystem.use(effect))
 
 beforeEach(() =>
   inTemp((fs) =>
-    fs.remove(pluginsDir, { recursive: true, force: true }).pipe(
-      Effect.andThen(fs.remove(state, { recursive: true, force: true })),
-      Effect.andThen(fs.makeDirectory(state))
-    )
-  )
+    fs
+      .remove(pluginsDir, { recursive: true, force: true })
+      .pipe(
+        Effect.andThen(fs.remove(state, { recursive: true, force: true })),
+        Effect.andThen(fs.makeDirectory(state)),
+      ),
+  ),
 )
 afterAll(() => inTemp((fs) => fs.remove(temp, { recursive: true, force: true })))
 
@@ -80,12 +88,15 @@ const captureLogs = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
       return { lines, log }
     }),
     ({ lines }) => effect.pipe(Effect.map(() => Array.join(lines, "\n"))),
-    ({ log }) => Effect.sync(() => log.mockRestore())
+    ({ log }) => Effect.sync(() => log.mockRestore()),
   )
 
-const calls = FileSystem.FileSystem.use((fs) => fs.readFileString(`${state}/calls`)).pipe(Effect.map((text) => String.split(String.trim(text), "\n")))
+const calls = FileSystem.FileSystem.use((fs) => fs.readFileString(`${state}/calls`)).pipe(
+  Effect.map((text) => String.split(String.trim(text), "\n")),
+)
 
-const isSymbolicLink = (path: string) => FileSystem.FileSystem.use((fs) => fs.lstat(path)).pipe(Effect.map((info) => info.type === "SymbolicLink"))
+const isSymbolicLink = (path: string) =>
+  FileSystem.FileSystem.use((fs) => fs.lstat(path)).pipe(Effect.map((info) => info.type === "SymbolicLink"))
 
 const exists = (path: string) => FileSystem.FileSystem.use((fs) => fs.exists(path))
 
@@ -101,7 +112,7 @@ test("install links and enables the checkout, then does nothing the second time"
 
       const second = yield* OmarchyPlugin.install(config)
       expect(second).toMatchObject({ linked: false, enabled: false })
-    })
+    }),
   ))
 
 test("install replaces a link left under an old id", () =>
@@ -119,7 +130,7 @@ test("install replaces a link left under an old id", () =>
       expect(kept).toBe(false)
       const made = yield* calls
       expect(made).toContain("plugin disable old-widget")
-    })
+    }),
   ))
 
 test("install refuses to replace something that is not its link", () =>
@@ -129,7 +140,7 @@ test("install refuses to replace something that is not its link", () =>
       yield* fs.makeDirectory(link, { recursive: true })
       const error = yield* Effect.flip(OmarchyPlugin.install(config))
       expect(error.message).toContain("already exists and is not a link")
-    })
+    }),
   ))
 
 test("uninstall disables and unlinks, then reports nothing to do", () =>
@@ -142,7 +153,7 @@ test("uninstall disables and unlinks, then reports nothing to do", () =>
       expect(kept).toBe(false)
       const second = yield* OmarchyPlugin.uninstall(config)
       expect(second).toMatchObject({ disabled: false, unlinked: false })
-    })
+    }),
   ))
 
 test("uninstall leaves another checkout's plugin enabled", () =>
@@ -156,7 +167,7 @@ test("uninstall leaves another checkout's plugin enabled", () =>
       expect(error.message).toContain("is not a link to")
       const enabled = yield* exists(`${state}/widget`)
       expect(enabled).toBe(true)
-    })
+    }),
   ))
 
 test("install links a relative root by its absolute path", () =>
@@ -169,28 +180,41 @@ test("install links a relative root by its absolute path", () =>
       const target = yield* fs.realPath(link)
       const real = yield* fs.realPath(checkout)
       expect(target).toBe(real)
-    })
+    }),
   ))
 
 test("status shows the link and the shell's view of the plugin", () =>
   runTest(
     Effect.gen(function* () {
       const before = yield* OmarchyPlugin.status(config)
-      expect(before).toMatchObject({ link: { _tag: "Missing" }, stale: [], shell: { running: true, plugin: Option.none() } })
+      expect(before).toMatchObject({
+        link: { _tag: "Missing" },
+        stale: [],
+        shell: { running: true, plugin: Option.none() },
+      })
       yield* OmarchyPlugin.install(config)
       const after = yield* OmarchyPlugin.status(config)
-      expect(after).toMatchObject({ link: { _tag: "Ours" }, shell: { running: true, plugin: Option.some({ id: "widget", enabled: true }) } })
-    })
+      expect(after).toMatchObject({
+        link: { _tag: "Ours" },
+        shell: { running: true, plugin: Option.some({ id: "widget", enabled: true }) },
+      })
+    }),
   ))
 
-class TestPaths extends Context.Service<TestPaths, { readonly pluginDir: string; readonly pluginsDir: string }>()("effect-lib/test/omarchy-plugin.test/TestPaths") {}
+class TestPaths extends Context.Service<TestPaths, { readonly pluginDir: string; readonly pluginsDir: string }>()(
+  "effect-lib/test/omarchy-plugin.test/TestPaths",
+) {}
 
 test("pluginCommand accepts a config Effect from a Paths service and prints plain lines", () =>
   runTest(
     Effect.gen(function* () {
-      const command = OmarchyPlugin.pluginCommand(TestPaths.useSync((paths) => ({ root: paths.pluginDir, pluginsDir: paths.pluginsDir })))
+      const command = OmarchyPlugin.pluginCommand(
+        TestPaths.useSync((paths) => ({ root: paths.pluginDir, pluginsDir: paths.pluginsDir })),
+      )
       const runCli = (args: ReadonlyArray<string>) =>
-        captureLogs(Command.runWith(command, { version: "0.0.0" })(args)).pipe(Effect.provideService(TestPaths, { pluginDir: checkout, pluginsDir }))
+        captureLogs(Command.runWith(command, { version: "0.0.0" })(args)).pipe(
+          Effect.provideService(TestPaths, { pluginDir: checkout, pluginsDir }),
+        )
 
       const installed = yield* runCli(["install", "--section", "right"])
       expect(installed).toBe(`Linked ${link} -> ${checkout}\nEnabled widget in the right section`)
@@ -203,5 +227,5 @@ test("pluginCommand accepts a config Effect from a Paths service and prints plai
 
       const removed = yield* runCli(["uninstall"])
       expect(removed).toBe(`Disabled widget\nRemoved ${link}\nUninstalled`)
-    })
+    }),
   ))

@@ -15,20 +15,23 @@ export interface SocketServerOptions {
   readonly probeTimeout?: Duration.Input
 }
 
-export class SocketServerError extends Schema.TaggedError<SocketServerError, { readonly brand: unique symbol }>()("SocketServerError", {
-  path: Schema.String,
-  message: Schema.String,
-}) {}
+export class SocketServerError extends Schema.TaggedError<SocketServerError, { readonly brand: unique symbol }>()(
+  "SocketServerError",
+  {
+    path: Schema.String,
+    message: Schema.String,
+  },
+) {}
 
-const failure =
-  (path: string, action: string) =>
-  (cause: { readonly message: string }) =>
-    new SocketServerError({ path, message: `could not ${action} ${path}: ${cause.message}` })
+const failure = (path: string, action: string) => (cause: { readonly message: string }) =>
+  new SocketServerError({ path, message: `could not ${action} ${path}: ${cause.message}` })
 
 const validatePathLength = (path: string): Effect.Effect<void, SocketServerError> => {
   const bytes = Buffer.byteLength(path)
   if (bytes <= MAX_SOCKET_PATH_BYTES) return Effect.void
-  return Effect.fail(new SocketServerError({ path, message: `socket path is too long (${bytes} bytes; max ${MAX_SOCKET_PATH_BYTES})` }))
+  return Effect.fail(
+    new SocketServerError({ path, message: `socket path is too long (${bytes} bytes; max ${MAX_SOCKET_PATH_BYTES})` }),
+  )
 }
 
 // Dead or missing sockets fail immediately (ECONNREFUSED/ENOENT -> false).
@@ -52,30 +55,34 @@ const claim = Effect.fn("socketServer.claim")(function* (
   if (taken) {
     return yield* new SocketServerError({ path, message: `another server already answers on ${path}` })
   }
-  yield* fs.makeDirectory(parentDirectory(path), { recursive: true, mode: DIRECTORY_MODE }).pipe(
-    Effect.andThen(fs.remove(path, { force: true })),
-    Effect.mapError(failure(path, "prepare")),
-  )
+  yield* fs
+    .makeDirectory(parentDirectory(path), { recursive: true, mode: DIRECTORY_MODE })
+    .pipe(Effect.andThen(fs.remove(path, { force: true })), Effect.mapError(failure(path, "prepare")))
 })
 
 const inodeOf = (fs: FileSystem.FileSystem, path: string) =>
   fs.stat(path).pipe(
     Effect.map((info) => info.ino),
-    Effect.orElseSucceed(() => Option.none<bigint>())
+    Effect.orElseSucceed(() => Option.none<bigint>()),
   )
 
-const sameInode = (a: Option.Option<bigint>, b: Option.Option<bigint>) => Option.isSome(a) && Option.isSome(b) && a.value === b.value
+const sameInode = (a: Option.Option<bigint>, b: Option.Option<bigint>) =>
+  Option.isSome(a) && Option.isSome(b) && a.value === b.value
 
 // Only the user may connect; on close, the socket is removed unless another server has replaced it since.
-const own = Effect.fn("socketServer.own")(function* (path: string): Effect.fn.Return<void, SocketServerError, FileSystem.FileSystem | Scope.Scope> {
+const own = Effect.fn("socketServer.own")(function* (
+  path: string,
+): Effect.fn.Return<void, SocketServerError, FileSystem.FileSystem | Scope.Scope> {
   const fs = yield* FileSystem.FileSystem
   yield* fs.chmod(path, SOCKET_MODE).pipe(Effect.mapError(failure(path, "restrict")))
   const inode = yield* inodeOf(fs, path)
   yield* Effect.addFinalizer(() =>
     inodeOf(fs, path).pipe(
-      Effect.flatMap((current) => Effect.when(fs.remove(path, { force: true }).pipe(Effect.ignore), Effect.succeed(sameInode(current, inode)))),
-      Effect.asVoid
-    )
+      Effect.flatMap((current) =>
+        Effect.when(fs.remove(path, { force: true }).pipe(Effect.ignore), Effect.succeed(sameInode(current, inode))),
+      ),
+      Effect.asVoid,
+    ),
   )
 })
 
@@ -84,6 +91,6 @@ export const socketServer = (path: string, options: SocketServerOptions = {}) =>
   const probeTimeout = Duration.fromInputUnsafe(options.probeTimeout ?? DEFAULT_PROBE_TIMEOUT)
   return BunHttpServer.layer({ unix: path }).pipe(
     Layer.tap(() => own(path)),
-    Layer.provide(Layer.effectDiscard(claim(path, probeTimeout)))
+    Layer.provide(Layer.effectDiscard(claim(path, probeTimeout))),
   )
 }

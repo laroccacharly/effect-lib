@@ -1,8 +1,26 @@
 import type { Database } from "bun:sqlite"
 import { Array, Clock, Context, Effect, FileSystem, Layer, Option, type Scope, String } from "effect"
 import { SecureRandom } from "effect/crypto"
-import { DEFAULT_EVENTS_LIMIT, EVENT_KIND_STALE, EVENT_KIND_STARTED, EVENT_KIND_STOPPED, PORTLESS_DIRECTORY_MODE, REGISTRY_FILE_MODE } from "./constants.ts"
-import { deleteService, insertEvent, isPidAlive, selectEvents, selectPort, selectService, selectServices, upsertPort, upsertService, withDatabase } from "./database.ts"
+import {
+  DEFAULT_EVENTS_LIMIT,
+  EVENT_KIND_STALE,
+  EVENT_KIND_STARTED,
+  EVENT_KIND_STOPPED,
+  PORTLESS_DIRECTORY_MODE,
+  REGISTRY_FILE_MODE,
+} from "./constants.ts"
+import {
+  deleteService,
+  insertEvent,
+  isPidAlive,
+  selectEvents,
+  selectPort,
+  selectService,
+  selectServices,
+  upsertPort,
+  upsertService,
+  withDatabase,
+} from "./database.ts"
 import { RegistryError, type UrlFileError } from "./errors.ts"
 import { configuredDirectory, parentDirectory, registryPath, urlPath } from "./paths.ts"
 import type { RegistryEvent, ServiceEntry } from "./schema.ts"
@@ -109,11 +127,14 @@ export const make = (fs: FileSystem.FileSystem, options: RegistryOptions = {}): 
   const write = <A>(run: (db: Database) => A): Effect.Effect<A, RegistryError> =>
     ensureDirectory.pipe(
       Effect.andThen(withDatabase(path, run)),
-      Effect.tap(() => fs.chmod(path, REGISTRY_FILE_MODE).pipe(Effect.mapError(failed)))
+      Effect.tap(() => fs.chmod(path, REGISTRY_FILE_MODE).pipe(Effect.mapError(failed))),
     )
 
   // Reading never creates the registry: a missing one has no services and no events.
-  const read = Effect.fn("Registry.read")(function* <A>(empty: A, run: (db: Database) => A): Effect.fn.Return<A, RegistryError> {
+  const read = Effect.fn("Registry.read")(function* <A>(
+    empty: A,
+    run: (db: Database) => A,
+  ): Effect.fn.Return<A, RegistryError> {
     const exists = yield* fs.exists(path).pipe(Effect.mapError(failed))
     if (!exists) {
       return empty
@@ -132,13 +153,26 @@ export const make = (fs: FileSystem.FileSystem, options: RegistryOptions = {}): 
   const keepLive = Effect.fnUntraced(function* (select: (db: Database) => ReadonlyArray<ServiceEntry>) {
     const now = yield* Clock.currentTimeMillis
     const liveness = yield* read<Liveness>({ live: [], pruned: [] }, (db) => sortByLiveness(db, select(db), now))
-    yield* Effect.forEach(liveness.pruned, (entry) => removeUrlFile(urlFile(entry.name)).pipe(Effect.provideService(FileSystem.FileSystem, fs)), { concurrency: 1, discard: true })
+    yield* Effect.forEach(
+      liveness.pruned,
+      (entry) => removeUrlFile(urlFile(entry.name)).pipe(Effect.provideService(FileSystem.FileSystem, fs)),
+      { concurrency: 1, discard: true },
+    )
     return liveness.live
   })
 
-  const acquire = Effect.fn("Registry.acquire")(function* (name: string, url: string): Effect.fn.Return<Registration, RegistryError | UrlFileError> {
+  const acquire = Effect.fn("Registry.acquire")(function* (
+    name: string,
+    url: string,
+  ): Effect.fn.Return<Registration, RegistryError | UrlFileError> {
     const startedAt = yield* Clock.currentTimeMillis
-    const entry: ServiceEntry = { name, instanceId: SecureRandom.uuidV4Unsafe(), url: withoutTrailingSlash(url), pid: process.pid, startedAt }
+    const entry: ServiceEntry = {
+      name,
+      instanceId: SecureRandom.uuidV4Unsafe(),
+      url: withoutTrailingSlash(url),
+      pid: process.pid,
+      startedAt,
+    }
     yield* write((db) => started(db, entry))
     const inode = yield* writeUrlFile(urlFile(name), entry.url).pipe(Effect.provideService(FileSystem.FileSystem, fs))
     return { entry, inode }
@@ -153,22 +187,32 @@ export const make = (fs: FileSystem.FileSystem, options: RegistryOptions = {}): 
 
   const register = (name: string, url: string) => Effect.acquireRelease(acquire(name, url), release).pipe(Effect.asVoid)
 
-  const lookup = Effect.fn("Registry.lookup")(function* (name: string): Effect.fn.Return<Option.Option<string>, RegistryError> {
+  const lookup = Effect.fn("Registry.lookup")(function* (
+    name: string,
+  ): Effect.fn.Return<Option.Option<string>, RegistryError> {
     const live = yield* keepLive((db) => selectService(db, name))
     return Option.map(Array.head(live), (entry) => entry.url)
   })
 
-  const lastPort = (name: string) => read(Option.none<number>(), (db) => selectPort(db, name)).pipe(Effect.withSpan("Registry.lastPort"))
+  const lastPort = (name: string) =>
+    read(Option.none<number>(), (db) => selectPort(db, name)).pipe(Effect.withSpan("Registry.lastPort"))
 
   const list = keepLive(selectServices).pipe(Effect.withSpan("Registry.list"))
 
   const events = (filter: EventsFilter = {}) =>
     read([], (db) => selectEvents(db, Option.fromUndefinedOr(filter.name), filter.limit ?? DEFAULT_EVENTS_LIMIT))
 
-  const record = Effect.fn("Registry.record")(function* (name: string, kind: string, detail?: string): Effect.fn.Return<void, RegistryError> {
+  const record = Effect.fn("Registry.record")(function* (
+    name: string,
+    kind: string,
+    detail?: string,
+  ): Effect.fn.Return<void, RegistryError> {
     const at = yield* Clock.currentTimeMillis
     yield* write((db) => {
-      const instanceId = Option.match(Array.head(selectService(db, name)), { onNone: () => "", onSome: (entry) => entry.instanceId })
+      const instanceId = Option.match(Array.head(selectService(db, name)), {
+        onNone: () => "",
+        onSome: (entry) => entry.instanceId,
+      })
       insertEvent(db, { name, instanceId, kind, detail: Option.fromUndefinedOr(detail), at })
     })
   })
@@ -191,5 +235,5 @@ export const layer = (options: RegistryOptions = {}): Layer.Layer<Registry, neve
       const fs = yield* FileSystem.FileSystem
       const directory = yield* directoryFrom(options)
       return make(fs, { directory })
-    })
+    }),
   )

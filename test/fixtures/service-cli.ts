@@ -6,7 +6,8 @@ import { Command } from "effect/cli"
 import { serviceCommand } from "../../src/systemd/index.ts"
 
 // Read at install time and written into the unit, so the service sees the same values.
-const fromEnv = (name: string, fallback: string) => Effect.runSync(Config.String(name).pipe(Config.withDefault(fallback)))
+const fromEnv = (name: string, fallback: string) =>
+  Effect.runSync(Config.String(name).pipe(Config.withDefault(fallback)))
 const markerPath = fromEnv("MARKER_PATH", "")
 const serviceName = fromEnv("SERVICE_NAME", "effect-lib-fixture")
 
@@ -30,5 +31,5 @@ Command.make("fixture").pipe(
   Command.withSubcommands([service]),
   Command.run({ version: "0.0.0" }),
   Effect.provide(BunServices.layer),
-  BunRuntime.runMain
+  BunRuntime.runMain,
 )

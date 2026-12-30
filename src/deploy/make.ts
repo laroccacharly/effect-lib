@@ -52,11 +52,16 @@ const asOption = <A>(resolved: A | Option.Option<A>): Option.Option<A> => {
 
 const resolveSecret = Effect.fnUntraced(function* resolveSecret(secret: AppSecret) {
   const resolved = yield* secret.resolve
-  return resolved.pipe(asOption, Option.map((text): readonly [string, Redacted.Redacted<string>] => [secret.exportAs, text]))
+  return resolved.pipe(
+    asOption,
+    Option.map((text): readonly [string, Redacted.Redacted<string>] => [secret.exportAs, text]),
+  )
 })
 
 const secretsEnvironment = (secrets: ReadonlyArray<AppSecret>) =>
-  Effect.forEach(secrets, resolveSecret, { concurrency: 1 }).pipe(Effect.map((entries) => Record.fromEntries(Array.getSomes(entries))))
+  Effect.forEach(secrets, resolveSecret, { concurrency: 1 }).pipe(
+    Effect.map((entries) => Record.fromEntries(Array.getSomes(entries))),
+  )
 
 const savedSettings = <S extends Settings>(store: Option.Option<JsonStore<S>>) =>
   Option.match(store, { onNone: () => Effect.succeed({}), onSome: settingsEnvironment })
@@ -77,7 +82,8 @@ interface Plan<S extends Settings> {
   readonly preflight: ReadonlyArray<CommandLine>
 }
 
-const stageArguments = (stage: Option.Option<string>) => Option.match(stage, { onNone: () => [], onSome: (name) => ["--stage", name] })
+const stageArguments = (stage: Option.Option<string>) =>
+  Option.match(stage, { onNone: () => [], onSome: (name) => ["--stage", name] })
 
 const planOf = <S extends Settings>(options: DeployOptions<S>): Plan<S> => {
   const secrets = [...options.secrets, ...(options.verification?.secrets ?? [])]
@@ -91,7 +97,9 @@ const planOf = <S extends Settings>(options: DeployOptions<S>): Plan<S> => {
     boundNames: new Set(exported),
     sensitiveNames,
     publicNames: new Set(Array.filter(exported, (name) => !sensitiveNames.has(name))),
-    store: Option.map(Option.fromUndefinedOr(options.settings), (schema) => makeJsonStore(settingsPath(options.app), schema)),
+    store: Option.map(Option.fromUndefinedOr(options.settings), (schema) =>
+      makeJsonStore(settingsPath(options.app), schema),
+    ),
     stage: stageArguments(Option.fromUndefinedOr(options.stage)),
     build: Option.fromUndefinedOr(options.build),
     preflight: options.preflight ?? [],
@@ -105,7 +113,11 @@ const onlyNamed = (env: Environment, names: ReadonlySet<string>) => Record.filte
 
 // The build never sees a sensitive secret, even one exported in the shell, and sees the non-sensitive ones with the
 // values alchemy gets, so both agree on, say, the url.
-const buildEnvironment = <S extends Settings>(plan: Plan<S>, env: Readonly<Record<string, string>>, resolved: Environment) => ({
+const buildEnvironment = <S extends Settings>(
+  plan: Plan<S>,
+  env: Readonly<Record<string, string>>,
+  resolved: Environment,
+) => ({
   ...withoutSecrets(withoutSecrets(env, plan.boundNames), plan.sensitiveNames),
   ...onlyNamed(resolved, plan.publicNames),
 })
@@ -115,14 +127,21 @@ const environments = Effect.fnUntraced(function* environments<S extends Settings
   const settings = yield* savedSettings(plan.store)
   const shell = shellEnvironment()
   const resolved = yield* secretsEnvironment(plan.secrets)
-  return { build: buildEnvironment(plan, { ...settings, ...shell }, resolved), alchemy: { ...withoutSecrets({ ...settings, ...shell }, plan.boundNames), ...resolved } } satisfies Environments
+  return {
+    build: buildEnvironment(plan, { ...settings, ...shell }, resolved),
+    alchemy: { ...withoutSecrets({ ...settings, ...shell }, plan.boundNames), ...resolved },
+  } satisfies Environments
 })
 
-const buildIfWired = (build: Option.Option<CommandLine>, env: Environment) => Option.match(build, { onNone: () => Effect.void, onSome: (command) => runInTerminal(command, env) })
+const buildIfWired = (build: Option.Option<CommandLine>, env: Environment) =>
+  Option.match(build, { onNone: () => Effect.void, onSome: (command) => runInTerminal(command, env) })
 
 // The build's environment before any secret is resolved: checks like lint and tests need none.
 const runPreflight = <S extends Settings>(plan: Plan<S>) =>
-  Effect.forEach(plan.preflight, (command) => runInTerminal(command, buildEnvironment(plan, shellEnvironment(), {})), { concurrency: 1, discard: true })
+  Effect.forEach(plan.preflight, (command) => runInTerminal(command, buildEnvironment(plan, shellEnvironment(), {})), {
+    concurrency: 1,
+    discard: true,
+  })
 
 const adoptArguments = (adopting: boolean) => {
   if (adopting) {
@@ -137,7 +156,10 @@ type Step = Effect.Effect<void, DeployError | CredentialsError | JsonStoreError,
 
 // Runs the preflight checks first, so a failing one stops before the vault is unlocked or anything is built.
 // Then builds and runs alchemy with the commit as DEPLOY_VERSION, which it returns.
-const buildThenAlchemy = Effect.fnUntraced(function* buildThenAlchemy<S extends Settings>(plan: Plan<S>, args: ReadonlyArray<string>) {
+const buildThenAlchemy = Effect.fnUntraced(function* buildThenAlchemy<S extends Settings>(
+  plan: Plan<S>,
+  args: ReadonlyArray<string>,
+) {
   yield* runPreflight(plan)
   const env = yield* environments(plan)
   const version = yield* commitVersion()
@@ -148,19 +170,20 @@ const buildThenAlchemy = Effect.fnUntraced(function* buildThenAlchemy<S extends 
 
 const deploy = Effect.fn("deploy.run")(function* <S extends Settings>(
   plan: Plan<S>,
-  adopting: boolean
+  adopting: boolean,
 ): Effect.fn.Return<void, DeployError | CredentialsError | JsonStoreError, Services> {
   const version = yield* buildThenAlchemy(plan, ["deploy", "--yes", ...adoptArguments(adopting)])
   yield* Option.match(plan.verification, { onNone: () => Effect.void, onSome: ({ wait }) => wait({ version }) })
 })
 
-const showPlan = <S extends Settings>(plan: Plan<S>, adopting: boolean): Step => buildThenAlchemy(plan, ["plan", ...adoptArguments(adopting)]).pipe(Effect.asVoid)
+const showPlan = <S extends Settings>(plan: Plan<S>, adopting: boolean): Step =>
+  buildThenAlchemy(plan, ["plan", ...adoptArguments(adopting)]).pipe(Effect.asVoid)
 
 const check = ({ wait }: Verification): Step => commitVersion().pipe(Effect.flatMap((version) => wait({ version })))
 
 // No --yes: alchemy shows what it would delete and asks first.
 const destroy = Effect.fn("deploy.destroy")(function* <S extends Settings>(
-  plan: Plan<S>
+  plan: Plan<S>,
 ): Effect.fn.Return<void, DeployError | CredentialsError | JsonStoreError, Services> {
   const env = yield* environments(plan)
   yield* alchemy(["destroy", ...plan.stage], env.alchemy)
@@ -180,37 +203,52 @@ const checkCommands = (verification: Option.Option<Verification>) =>
   Option.match(verification, {
     onNone: () => [],
     onSome: (value) => [
-      Command.make("check", {}, () => check(value)).pipe(Command.withDescription("Verify that the deployed app is ready for this checkout's version")),
+      Command.make("check", {}, () => check(value)).pipe(
+        Command.withDescription("Verify that the deployed app is ready for this checkout's version"),
+      ),
     ],
   })
 
-const adoptFlag = Flag.Boolean("adopt").pipe(Flag.withDefault(false), Flag.withDescription("Take over resources that already exist under the same names"))
+const adoptFlag = Flag.Boolean("adopt").pipe(
+  Flag.withDefault(false),
+  Flag.withDescription("Take over resources that already exist under the same names"),
+)
 
 const deployCommand = <S extends Settings>(plan: Plan<S>, credentials: Credentials) => {
   const config = Option.match(plan.store, { onNone: () => [], onSome: (settings) => [settings.commands("config")] })
   return Command.make("deploy", { adopt: adoptFlag }, (flags) => deploy(plan, flags.adopt)).pipe(
     Command.withDescription(deployDescription(plan)),
     Command.withSubcommands([
-      Command.make("plan", { adopt: adoptFlag }, (flags) => showPlan(plan, flags.adopt)).pipe(Command.withDescription("Build, then show what deploying would change")),
+      Command.make("plan", { adopt: adoptFlag }, (flags) => showPlan(plan, flags.adopt)).pipe(
+        Command.withDescription("Build, then show what deploying would change"),
+      ),
       ...checkCommands(plan.verification),
-      Command.make("destroy", {}, () => destroy(plan)).pipe(Command.withDescription("Delete the deployed resources, after alchemy asks")),
+      Command.make("destroy", {}, () => destroy(plan)).pipe(
+        Command.withDescription("Delete the deployed resources, after alchemy asks"),
+      ),
       ...credentials.commands,
       ...config,
-    ])
+    ]),
   )
 }
 
 const validateOptions = (options: object) => {
-  const removed = Array.filter(["url", "credentials", "cloudflare", "cloudflareApiToken"], (name) => Predicate.hasProperty(options, name))
+  const removed = Array.filter(["url", "credentials", "cloudflare", "cloudflareApiToken"], (name) =>
+    Predicate.hasProperty(options, name),
+  )
   if (removed.length > 0) {
-    throw new TypeError(`Removed deploy options: ${Array.join(removed, ", ")}. Use secrets and verification instead, with exportAs on a secret alchemy reads under another name. For Workers, use Deploy.Cloudflare.deploySecrets() and Deploy.Cloudflare.workerHealth(urlName).`)
+    throw new TypeError(
+      `Removed deploy options: ${Array.join(removed, ", ")}. Use secrets and verification instead, with exportAs on a secret alchemy reads under another name. For Workers, use Deploy.Cloudflare.deploySecrets() and Deploy.Cloudflare.workerHealth(urlName).`,
+    )
   }
   // A verifier written for the old API would otherwise lose its secrets silently.
   if (Predicate.hasProperty(options, "verification") && Predicate.hasProperty(options.verification, "credentials")) {
     throw new TypeError("Removed verification option: credentials. Use secrets instead.")
   }
   if (!Predicate.hasProperty(options, "secrets") || !Array.isArray(options.secrets)) {
-    throw new TypeError("Declare deploy secrets explicitly: use secrets: [] for none or Deploy.Cloudflare.deploySecrets() for Workers.")
+    throw new TypeError(
+      "Declare deploy secrets explicitly: use secrets: [] for none or Deploy.Cloudflare.deploySecrets() for Workers.",
+    )
   }
 }
 
@@ -222,7 +260,9 @@ const declaredSecrets = (secrets: ReadonlyArray<AppSecret>): ReadonlyArray<AppSe
     const source = sources.get(secret.name)
     const destination = destinations.get(name)
     if (source !== undefined && source !== secret) {
-      throw new TypeError(`Conflicting definitions for deploy secret ${secret.name}. Reuse the same credential declaration.`)
+      throw new TypeError(
+        `Conflicting definitions for deploy secret ${secret.name}. Reuse the same credential declaration.`,
+      )
     }
     if (destination !== undefined && destination !== secret) {
       throw new TypeError(`Multiple deploy secrets export as ${name}.`)
@@ -246,6 +286,6 @@ export const reportFailure = (error: { readonly message: string }) =>
     Effect.andThen(
       Effect.sync(() => {
         process.exitCode = 1
-      })
-    )
+      }),
+    ),
   )

@@ -15,7 +15,7 @@ export const runTest = <A, E>(body: Effect.Effect<A, E, TestServices | Scope.Sco
 export const stubServer = (fetch: (request: Request) => Response | Promise<Response>) =>
   Effect.acquireRelease(
     Effect.sync(() => Bun.serve({ port: 0, fetch })),
-    (server) => Effect.promise(() => server.stop(true))
+    (server) => Effect.promise(() => server.stop(true)),
   )
 
 // `bun run test:live` sets LIVE=1 for the tests that reach real services.
@@ -24,17 +24,27 @@ export const isLive = Effect.runSync(Config.String("LIVE").pipe(Config.withDefau
 // True once a file exists at `path`, false when it still does not after `timeout`.
 export const waitForFile = (path: string, timeout: Duration.Input) =>
   FileSystem.FileSystem.use((fs) =>
-    fs.exists(path).pipe(
-      Effect.repeat({ schedule: Schedule.spaced("50 millis"), until: (exists) => exists }),
-      Effect.timeoutOption(timeout),
-      Effect.map(Option.getOrElse(() => false))
-    )
+    fs
+      .exists(path)
+      .pipe(
+        Effect.repeat({ schedule: Schedule.spaced("50 millis"), until: (exists) => exists }),
+        Effect.timeoutOption(timeout),
+        Effect.map(Option.getOrElse(() => false)),
+      ),
   )
 
 // `bun <args>` with `env` added to this process's environment, killed when the scope closes.
 export const spawnBun = (args: ReadonlyArray<string>, env: Readonly<Record<string, string>>) =>
   ChildProcessSpawner.ChildProcessSpawner.use((spawner) =>
-    spawner.spawn(ChildProcess.make("bun", [...args], { env, extendEnv: true, stdin: "ignore", stdout: "ignore", stderr: "inherit" }))
+    spawner.spawn(
+      ChildProcess.make("bun", [...args], {
+        env,
+        extendEnv: true,
+        stdin: "ignore",
+        stdout: "ignore",
+        stderr: "inherit",
+      }),
+    ),
   )
 
 // Runs `bun <args>` with `env` added to this process's environment, to its end.
@@ -43,11 +53,15 @@ export const runBun = (args: ReadonlyArray<string>, env: Readonly<Record<string,
     spawner.spawn(ChildProcess.make("bun", [...args], { env, extendEnv: true, stdin: "ignore" })).pipe(
       Effect.flatMap((handle) =>
         Effect.all(
-          [handle.stdout.pipe(Stream.decodeText, Stream.mkString), handle.stderr.pipe(Stream.decodeText, Stream.mkString), handle.exitCode],
-          { concurrency: "unbounded" }
-        )
+          [
+            handle.stdout.pipe(Stream.decodeText, Stream.mkString),
+            handle.stderr.pipe(Stream.decodeText, Stream.mkString),
+            handle.exitCode,
+          ],
+          { concurrency: "unbounded" },
+        ),
       ),
       Effect.map(([stdout, stderr, code]) => ({ stdout, stderr, code })),
-      Effect.scoped
-    )
+      Effect.scoped,
+    ),
   )

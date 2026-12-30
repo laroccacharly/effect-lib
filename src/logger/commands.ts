@@ -1,4 +1,16 @@
-import { Array, Console, DateTime, Effect, FileSystem, Option, type PlatformError, Predicate, Record, Schema, String } from "effect"
+import {
+  Array,
+  Console,
+  DateTime,
+  Effect,
+  FileSystem,
+  Option,
+  type PlatformError,
+  Predicate,
+  Record,
+  Schema,
+  String,
+} from "effect"
 import { Command, Flag } from "effect/cli"
 import { path, type FileLogOptions } from "./file.ts"
 
@@ -35,11 +47,19 @@ const levelRank = (level: string) => {
 
 // Lines that are not entries, like a line cut by a crash, only pass when no level is asked for.
 const isAtLevel = (filter: Filter, entry: Option.Option<Entry>) =>
-  Option.match(filter.level, { onNone: () => true, onSome: (level) => Option.exists(entry, (found) => levelRank(found.level) >= LEVELS.indexOf(level)) })
+  Option.match(filter.level, {
+    onNone: () => true,
+    onSome: (level) => Option.exists(entry, (found) => levelRank(found.level) >= LEVELS.indexOf(level)),
+  })
 
-const containsText = (filter: Filter, line: string) => Option.match(filter.grep, { onNone: () => true, onSome: (text) => String.includes(String.toLowerCase(text))(String.toLowerCase(line)) })
+const containsText = (filter: Filter, line: string) =>
+  Option.match(filter.grep, {
+    onNone: () => true,
+    onSome: (text) => String.includes(String.toLowerCase(text))(String.toLowerCase(line)),
+  })
 
-const matches = (filter: Filter, line: string, entry: Option.Option<Entry>) => isAtLevel(filter, entry) && containsText(filter, line)
+const matches = (filter: Filter, line: string, entry: Option.Option<Entry>) =>
+  isAtLevel(filter, entry) && containsText(filter, line)
 
 const pad = (value: number, length = 2) => String.padStart(length, "0")(globalThis.String(value))
 
@@ -80,7 +100,10 @@ const pretty = (entry: Entry) => {
     ...Array.map(Record.toEntries(entry.annotations ?? {}), ([key, value]) => `${key}=${text(value)}`),
     ...Array.map(Record.toEntries(entry.spans ?? {}), ([label, millis]) => `${label}=${millis}ms`),
   ]
-  const head = Array.join([localTime(entry.timestamp), String.padEnd(5)(entry.level), messageText(entry.message), ...fields], " ")
+  const head = Array.join(
+    [localTime(entry.timestamp), String.padEnd(5)(entry.level), messageText(entry.message), ...fields],
+    " ",
+  )
   if (entry.cause === undefined) {
     return head
   }
@@ -110,7 +133,7 @@ const printAll = (lines: ReadonlyArray<string>) => {
 const fileSize = (fs: FileSystem.FileSystem, file: string) =>
   fs.stat(file).pipe(
     Effect.map((info) => Number(info.size)),
-    Effect.orElseSucceed(() => 0)
+    Effect.orElseSucceed(() => 0),
   )
 
 type Read = (from: number, to: number) => Effect.Effect<Uint8Array, PlatformError.PlatformError>
@@ -121,7 +144,11 @@ const readRange =
     handle.readAlloc(to - from, { position: BigInt(from) }).pipe(Effect.map(Option.getOrElse(() => new Uint8Array())))
 
 // Up to and including the last newline.
-const completeText = (chunk: string) => Option.match(String.lastIndexOf("\n")(chunk), { onNone: () => "", onSome: (index) => String.slice(0, index + 1)(chunk) })
+const completeText = (chunk: string) =>
+  Option.match(String.lastIndexOf("\n")(chunk), {
+    onNone: () => "",
+    onSome: (index) => String.slice(0, index + 1)(chunk),
+  })
 
 // Prints what is appended after byte `offset` every half second, until interrupted; starts over when the file is cleared.
 const follow = Effect.fnUntraced(function* follow(file: string, offset: number, filter: Filter, json: boolean) {
@@ -140,7 +167,7 @@ const follow = Effect.fnUntraced(function* follow(file: string, offset: number, 
     const from = position
     const bytes = yield* fs.open(file, { flag: "r" }).pipe(
       Effect.flatMap((handle) => readRange(handle)(from, size)),
-      Effect.scoped
+      Effect.scoped,
     )
     // Keeps a line still being written for the next read.
     const complete = completeText(decoder.decode(bytes))
@@ -185,7 +212,12 @@ const completeLinesStart = (bytes: Uint8Array, startsFile: boolean) => {
 }
 
 // The last `count` rendered lines before byte `end`, read backwards in chunks so a large log is never loaded whole.
-const lastRendered = Effect.fnUntraced(function* lastRendered(read: Read, end: number, count: number, renderLines: (lines: ReadonlyArray<string>) => ReadonlyArray<string>) {
+const lastRendered = Effect.fnUntraced(function* lastRendered(
+  read: Read,
+  end: number,
+  count: number,
+  renderLines: (lines: ReadonlyArray<string>) => ReadonlyArray<string>,
+) {
   const decoder = new TextDecoder()
   let start = end
   let carry: Uint8Array = new Uint8Array()
@@ -203,7 +235,12 @@ const lastRendered = Effect.fnUntraced(function* lastRendered(read: Read, end: n
 })
 
 // The last `count` matching entries, and where the last complete line ends.
-const lastEntries = Effect.fnUntraced(function* lastEntries(file: string, count: number, filter: Filter, json: boolean) {
+const lastEntries = Effect.fnUntraced(function* lastEntries(
+  file: string,
+  count: number,
+  filter: Filter,
+  json: boolean,
+) {
   const fs = yield* FileSystem.FileSystem
   const size = yield* fileSize(fs, file)
   return yield* Effect.gen(function* () {
@@ -215,7 +252,10 @@ const lastEntries = Effect.fnUntraced(function* lastEntries(file: string, count:
   }).pipe(Effect.scoped)
 })
 
-const show = Effect.fnUntraced(function* show(file: string, options: Filter & { readonly lines: number; readonly json: boolean; readonly follow: boolean }) {
+const show = Effect.fnUntraced(function* show(
+  file: string,
+  options: Filter & { readonly lines: number; readonly json: boolean; readonly follow: boolean },
+) {
   const fs = yield* FileSystem.FileSystem
   const exists = yield* fs.exists(file)
   if (!exists && !options.follow) {
@@ -251,16 +291,34 @@ export const logsCommand = (options: FileLogOptions, command: { readonly name?: 
       Command.make(
         "show",
         {
-          lines: Flag.Int("lines").pipe(Flag.withAlias("n"), Flag.withDefault(50), Flag.withDescription("How many of the last matching entries to print")),
-          level: Flag.Literals("level", LEVELS).pipe(Flag.optional, Flag.withDescription("Only entries at this level or above")),
-          grep: Flag.String("grep").pipe(Flag.withAlias("g"), Flag.optional, Flag.withDescription("Only entries containing this text, ignoring case")),
-          follow: Flag.Boolean("follow").pipe(Flag.withAlias("f"), Flag.withDefault(false), Flag.withDescription("Keep printing new entries until Ctrl-C")),
-          json: Flag.Boolean("json").pipe(Flag.withDefault(false), Flag.withDescription("Print the entries as stored, one JSON object per line")),
+          lines: Flag.Int("lines").pipe(
+            Flag.withAlias("n"),
+            Flag.withDefault(50),
+            Flag.withDescription("How many of the last matching entries to print"),
+          ),
+          level: Flag.Literals("level", LEVELS).pipe(
+            Flag.optional,
+            Flag.withDescription("Only entries at this level or above"),
+          ),
+          grep: Flag.String("grep").pipe(
+            Flag.withAlias("g"),
+            Flag.optional,
+            Flag.withDescription("Only entries containing this text, ignoring case"),
+          ),
+          follow: Flag.Boolean("follow").pipe(
+            Flag.withAlias("f"),
+            Flag.withDefault(false),
+            Flag.withDescription("Keep printing new entries until Ctrl-C"),
+          ),
+          json: Flag.Boolean("json").pipe(
+            Flag.withDefault(false),
+            Flag.withDescription("Print the entries as stored, one JSON object per line"),
+          ),
         },
-        (flags) => show(file, flags)
+        (flags) => show(file, flags),
       ).pipe(Command.withDescription(`Print the latest entries of ${file}`)),
       Command.make("path", {}, () => Console.log(file)).pipe(Command.withDescription("Print the log file's path")),
       Command.make("clear", {}, () => clear(file)).pipe(Command.withDescription(`Empty ${file}`)),
-    ])
+    ]),
   )
 }

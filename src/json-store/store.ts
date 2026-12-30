@@ -1,12 +1,15 @@
 import { Effect, FileSystem, Option, Schema } from "effect"
 import { parentDirectory } from "../shared/paths.ts"
 
-export class JsonStoreError extends Schema.TaggedError<JsonStoreError, { readonly brand: unique symbol }>()("JsonStoreError", {
-  path: Schema.String,
-  // read and write are I/O failures, decode means the file exists but does not match the schema, missing means `get` found no such key.
-  reason: Schema.Literals(["read", "decode", "write", "missing"]),
-  message: Schema.String,
-}) {}
+export class JsonStoreError extends Schema.TaggedError<JsonStoreError, { readonly brand: unique symbol }>()(
+  "JsonStoreError",
+  {
+    path: Schema.String,
+    // read and write are I/O failures, decode means the file exists but does not match the schema, missing means `get` found no such key.
+    reason: Schema.Literals(["read", "decode", "write", "missing"]),
+    message: Schema.String,
+  },
+) {}
 
 export interface JsonStore<A> {
   readonly path: string
@@ -40,7 +43,7 @@ export const make = <A, I>(path: string, schema: Schema.Codec<A, I>, options: Js
         }
         return Effect.fail(error)
       }),
-      Effect.mapError((error) => storeError("read", error))
+      Effect.mapError((error) => storeError("read", error)),
     )
     if (Option.isNone(text)) {
       return Option.none<A>()
@@ -49,16 +52,18 @@ export const make = <A, I>(path: string, schema: Schema.Codec<A, I>, options: Js
     return Option.some(decoded)
   })
 
-  const save: (value: A) => Effect.Effect<void, JsonStoreError, FileSystem.FileSystem> = Effect.fnUntraced(function* save(value: A) {
-    const fs = yield* FileSystem.FileSystem
-    const text = yield* encode(value).pipe(Effect.mapError((error) => storeError("write", error)))
-    const temporary = `${path}.${process.pid}.tmp`
-    yield* fs.makeDirectory(parentDirectory(path), { recursive: true, mode: options.directoryMode ?? 0o700 }).pipe(
-      Effect.andThen(fs.writeFileString(temporary, `${text}\n`, { mode: options.mode ?? 0o600 })),
-      Effect.andThen(fs.rename(temporary, path)),
-      Effect.mapError((error) => storeError("write", error))
-    )
-  })
+  const save: (value: A) => Effect.Effect<void, JsonStoreError, FileSystem.FileSystem> = Effect.fnUntraced(
+    function* save(value: A) {
+      const fs = yield* FileSystem.FileSystem
+      const text = yield* encode(value).pipe(Effect.mapError((error) => storeError("write", error)))
+      const temporary = `${path}.${process.pid}.tmp`
+      yield* fs.makeDirectory(parentDirectory(path), { recursive: true, mode: options.directoryMode ?? 0o700 }).pipe(
+        Effect.andThen(fs.writeFileString(temporary, `${text}\n`, { mode: options.mode ?? 0o600 })),
+        Effect.andThen(fs.rename(temporary, path)),
+        Effect.mapError((error) => storeError("write", error)),
+      )
+    },
+  )
 
   return { path, load, save }
 }

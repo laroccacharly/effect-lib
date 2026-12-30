@@ -8,7 +8,9 @@ export const unixSocketClient = (socket: string): Effect.Effect<HttpClient.HttpC
   return Layer.build(FetchHttpClient.layer).pipe(
     Effect.scoped,
     Effect.map((context) =>
-      Context.get(context, HttpClient.HttpClient).pipe(HttpClient.transform((response) => Effect.provideService(response, FetchHttpClient.RequestInit, init)))
-    )
+      Context.get(context, HttpClient.HttpClient).pipe(
+        HttpClient.transform((response) => Effect.provideService(response, FetchHttpClient.RequestInit, init)),
+      ),
+    ),
   )
 }

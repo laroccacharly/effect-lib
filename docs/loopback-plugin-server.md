@@ -39,7 +39,7 @@ import { discover } from "effect-lib/portless/client"
 // Binds 127.0.0.1 at the port "my-app" used last (one the OS picks on its first start), mounts the app behind loopbackMiddleware, then registers "my-app" in SQLite and writes
 // ~/.portless/my-app.url. On shutdown the registration goes first, then the routes, then the server drains.
 const serverLayer = Portless.serveApp("my-app", HttpApiBuilder.layer(Api), { disableLogger: true }).pipe(
-  Layer.provide(Portless.registryLayer())
+  Layer.provide(Portless.registryLayer()),
 )
 
 // Bun options pass through `server`; hostname and port stay the library's.
@@ -49,18 +49,18 @@ const uploadServer = Portless.serveApp("stt", HttpRouter.addAll(routes), {
 })
 
 // A server bound some other way (Bun.serve, a fixed port), registered for the current Scope.
-const registry = yield* Portless.Registry
-yield* registry.register("my-daemon", server.url.href)
+const registry = yield * Portless.Registry
+yield * registry.register("my-daemon", server.url.href)
 
 // Client discovery (reads override env if set, else ~/.portless/<name>.url via Config + FileSystem):
-const serviceUrl = yield* discover("my-app", { overrideEnv: "MY_APP_URL" })
+const serviceUrl = yield * discover("my-app", { overrideEnv: "MY_APP_URL" })
 
 // Inspection; dead PIDs are pruned on read.
-const url = yield* registry.lookup("my-app") // Option<string>
-const live = yield* registry.list
-const port = yield* registry.lastPort("my-app") // Option<number>, kept after it stops
-const recent = yield* registry.events({ name: "my-app", limit: 20 })
-yield* registry.record("my-app", "reload", "config updated")
+const url = yield * registry.lookup("my-app") // Option<string>
+const live = yield * registry.list
+const port = yield * registry.lastPort("my-app") // Option<number>, kept after it stops
+const recent = yield * registry.events({ name: "my-app", limit: 20 })
+yield * registry.record("my-app", "reload", "config updated")
 ```
 
 `ServiceEntry` and `RegistryEvent` are Schemas, so their JSON form (`detail` as `null` when absent) is the one `elib portless --json` prints. Failures are `RegistryError` (SQLite), `UrlFileError` (the `.url` file), and `ServiceNotRunning` (client discovery).
@@ -91,6 +91,7 @@ HttpRouter.route("POST", "/v1/action", Portless.loopbackOnly(handler))
 ```
 
 Behavior:
+
 - Reject a request whose `Origin` is not the server's own (`http://<Host>`) with `403` (`Cross-origin requests are not allowed`). A UI the server serves itself calls its API same-origin and passes; requests without an `Origin` pass.
 - Validate `Host` (when present) matches literal loopback (`127.0.0.1`, `localhost`, or `[::1]`, with optional `:port`); reject others with `403`.
 - Never add permissive `Access-Control-Allow-Origin: *` headers on guarded routes.
@@ -99,8 +100,8 @@ Behavior:
 
 ## When to Use Which Transport
 
-| Transport | Best for | Trade-off |
-| --- | --- | --- |
-| `Portless.serveApp(name, app)` | `HttpRouter` / `HttpApiBuilder` daemons (`poe-trade-plugin`, `stt-server`) | Native QML `XMLHttpRequest`, routes live before `.url` appears, unregisters before drain |
-| `Bun.serve({ port: 0 })` + `registry.register(name, url)` | Daemons that own their `Bun.serve` | Same discovery as `serveApp`; clients read `~/.portless/<name>.url` or `registry.lookup` |
-| `Portless.socketServer(path)` (`0600` Unix socket) | Single-user private daemons (`agy-usage`) | Kernel-enforced user isolation, but QML must shell out to `curl --unix-socket` |
+| Transport                                                 | Best for                                                                   | Trade-off                                                                                |
+| --------------------------------------------------------- | -------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `Portless.serveApp(name, app)`                            | `HttpRouter` / `HttpApiBuilder` daemons (`poe-trade-plugin`, `stt-server`) | Native QML `XMLHttpRequest`, routes live before `.url` appears, unregisters before drain |
+| `Bun.serve({ port: 0 })` + `registry.register(name, url)` | Daemons that own their `Bun.serve`                                         | Same discovery as `serveApp`; clients read `~/.portless/<name>.url` or `registry.lookup` |
+| `Portless.socketServer(path)` (`0600` Unix socket)        | Single-user private daemons (`agy-usage`)                                  | Kernel-enforced user isolation, but QML must shell out to `curl --unix-socket`           |

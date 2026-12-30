@@ -3,5 +3,16 @@ export { pluginsDir, type Plugin, type PluginConfig, type PluginConfigInput } fr
 export { OmarchyPluginError } from "./error.ts"
 export { installLines, reinstallLines, statusLines, uninstallLines } from "./format.ts"
 export type { LinkState } from "./link.ts"
-export { install, reinstall, status, uninstall, validate, type InstallResult, type PluginStatus, type Section, type StaleLinkRemoval, type UninstallResult } from "./plugin.ts"
+export {
+  install,
+  reinstall,
+  status,
+  uninstall,
+  validate,
+  type InstallResult,
+  type PluginStatus,
+  type Section,
+  type StaleLinkRemoval,
+  type UninstallResult,
+} from "./plugin.ts"
 export type { ShellPlugin } from "./shell.ts"

@@ -17,7 +17,9 @@ const overrideFrom = (options: DiscoverOptions): Effect.Effect<Option.Option<str
   return nonEmptyConfig(options.overrideEnv)
 }
 
-const readUrlFile = Effect.fnUntraced(function* (name: string): Effect.fn.Return<string, ServiceNotRunning, FileSystem.FileSystem> {
+const readUrlFile = Effect.fnUntraced(function* (
+  name: string,
+): Effect.fn.Return<string, ServiceNotRunning, FileSystem.FileSystem> {
   const fs = yield* FileSystem.FileSystem
   const directory = yield* configuredDirectory
   const path = urlPath(name, directory)
@@ -33,7 +35,7 @@ const readUrlFile = Effect.fnUntraced(function* (name: string): Effect.fn.Return
 // Config and FileSystem so a test provides both. Read it at each call to follow the service across restarts.
 export const discover = Effect.fn("portless.discover")(function* (
   name: string,
-  options: DiscoverOptions = {}
+  options: DiscoverOptions = {},
 ): Effect.fn.Return<string, ServiceNotRunning, FileSystem.FileSystem> {
   const override = yield* overrideFrom(options)
   if (Option.isSome(override)) {

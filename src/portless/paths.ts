@@ -14,14 +14,17 @@ export const nonEmptyConfig = (name: string): Effect.Effect<Option.Option<string
   Config.String(name).pipe(
     Config.withDefault(""),
     Effect.orElseSucceed(() => ""),
-    Effect.map((value) => Option.liftPredicate(value, String.isNonEmpty))
+    Effect.map((value) => Option.liftPredicate(value, String.isNonEmpty)),
   )
 
 // $PORTLESS_DIR read through Config, so a test provides it without touching process.env.
-export const configuredDirectory: Effect.Effect<string> = nonEmptyConfig(PORTLESS_DIR_ENV).pipe(Effect.map(Option.getOrElse(defaultDirectory)))
+export const configuredDirectory: Effect.Effect<string> = nonEmptyConfig(PORTLESS_DIR_ENV).pipe(
+  Effect.map(Option.getOrElse(defaultDirectory)),
+)
 
 // `<directory>/<name>.url`, the file a registered service's URL is mirrored to.
-export const urlPath = (name: string, directory: string = portlessDirectory()): string => join(directory, `${name}${URL_EXTENSION}`)
+export const urlPath = (name: string, directory: string = portlessDirectory()): string =>
+  join(directory, `${name}${URL_EXTENSION}`)
 
 // `<directory>/registry.sqlite`.
 export const registryPath = (directory: string = portlessDirectory()): string => join(directory, REGISTRY_FILENAME)

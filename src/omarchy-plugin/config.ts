@@ -12,7 +12,9 @@ export interface PluginConfig {
 // Either a plain config or an Effect that produces one (for example, from a Paths service).
 export type PluginConfigInput<E = never, R = never> = PluginConfig | Effect.Effect<PluginConfig, E, R>
 
-export const resolveConfig = <E = never, R = never>(config: PluginConfigInput<E, R>): Effect.Effect<PluginConfig, E, R> => {
+export const resolveConfig = <E = never, R = never>(
+  config: PluginConfigInput<E, R>,
+): Effect.Effect<PluginConfig, E, R> => {
   if (Effect.isEffect(config)) {
     return config
   }
@@ -33,14 +35,16 @@ export const pluginsDir = (config: PluginConfig) => config.pluginsDir ?? default
 
 // The id comes from manifest.json, so it is read on every call instead of copied into the config.
 export const loadPlugin = Effect.fn("loadPlugin")(function* loadPlugin(
-  config: PluginConfig
+  config: PluginConfig,
 ): Effect.fn.Return<Plugin, OmarchyPluginError, FileSystem.FileSystem> {
   const fs = yield* FileSystem.FileSystem
   const root = absoluteRoot(config.root)
   const path = manifestPath(root)
   const { id } = yield* fs.readFileString(path).pipe(
     Effect.flatMap(Schema.decodeEffect(Manifest)),
-    Effect.mapError((cause) => new OmarchyPluginError({ message: `could not read the plugin id from ${path}: ${cause.message}` }))
+    Effect.mapError(
+      (cause) => new OmarchyPluginError({ message: `could not read the plugin id from ${path}: ${cause.message}` }),
+    ),
   )
   const dir = pluginsDir(config)
   return { id, root, pluginsDir: dir, link: linkPath(dir, id) }

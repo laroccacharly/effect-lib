@@ -34,7 +34,10 @@ test("reads what the vault holds and falls back for the rest; writes only to the
       const socket = yield* freshSocket
       const fallback = memoryKeyring({ VAULT_KEY: "stale", OTHER_KEY: "from-fallback" })
       const keyring = defaultKeyring({ socket, fallback })
-      const [vault, other, absent] = yield* withVault(socket, Effect.all([keyring.get("VAULT_KEY"), keyring.get("OTHER_KEY"), keyring.get("ABSENT_KEY")], { concurrency: 1 }))
+      const [vault, other, absent] = yield* withVault(
+        socket,
+        Effect.all([keyring.get("VAULT_KEY"), keyring.get("OTHER_KEY"), keyring.get("ABSENT_KEY")], { concurrency: 1 }),
+      )
       expect(vault).toEqual(Option.some("from-vault"))
       expect(other).toEqual(Option.some("from-fallback"))
       expect(absent).toEqual(Option.none())
@@ -50,7 +53,7 @@ test("reads what the vault holds and falls back for the rest; writes only to the
       }
       const kept = yield* fallback.get("VAULT_KEY")
       expect(kept).toEqual(Option.some("stale"))
-    })
+    }),
   ))
 
 test("a secret in the locked vault fails as locked instead of reading the fallback's copy", () =>
@@ -61,7 +64,7 @@ test("a secret in the locked vault fails as locked instead of reading the fallba
       const error = yield* withVault(socket, Effect.flip(keyring.get("LOCKED_KEY")))
       expect(error.reason).toBe("locked")
       expect(error.message).toContain("unlock it with Face ID")
-    })
+    }),
   ))
 
 test("with no vault running, everything comes from the fallback", () =>
@@ -71,7 +74,7 @@ test("with no vault running, everything comes from the fallback", () =>
       const keyring = defaultKeyring({ socket, fallback: memoryKeyring({ VAULT_KEY: "from-fallback" }) })
       const value = yield* keyring.get("VAULT_KEY")
       expect(value).toEqual(Option.some("from-fallback"))
-    })
+    }),
   ))
 
 test("vaultKeyring reads only the vault, fails without one, and never writes", () =>
@@ -87,7 +90,7 @@ test("vaultKeyring reads only the vault, fails without one, and never writes", (
       expect(noVault.message).toContain("no vault is running")
       const write = yield* Effect.flip(keyring.set("VAULT_KEY", "x"))
       expect(write.message).toContain("read-only")
-    })
+    }),
   ))
 
 test("a second vault on a live socket fails, and a left-over socket file is replaced", () =>
@@ -102,7 +105,7 @@ test("a second vault on a live socket fails, and a left-over socket file is repl
       yield* fs.writeFileString(socket, "")
       const held = yield* withVault(socket, vaultKeyring({ socket }).get("VAULT_KEY"))
       expect(held).toEqual(Option.some("from-vault"))
-    })
+    }),
   ))
 
 test("the socket only lets its user connect, and is gone once the vault stops", () =>
@@ -114,7 +117,7 @@ test("the socket only lets its user connect, and is gone once the vault stops", 
       expect(info.mode & 0o777).toBe(0o600)
       const kept = yield* fs.exists(socket)
       expect(kept).toBe(false)
-    })
+    }),
   ))
 
 const withEnv = (env: Record<string, string>) =>
@@ -139,10 +142,12 @@ test("vaultSocket resolves from options, EFFECT_LIB_VAULT, EFFECT_LIB_HOME, then
       expect(fromAppHome).toEqual(Option.some("/app/run/vault.sock"))
 
       const fromHome = yield* vaultSocket().pipe(
-        Effect.provide(withEnv({ EFFECT_LIB_VAULT: "", EFFECT_LIB_HOME: "", HOME: "/user", XDG_RUNTIME_DIR: "/run/user/1000" })),
+        Effect.provide(
+          withEnv({ EFFECT_LIB_VAULT: "", EFFECT_LIB_HOME: "", HOME: "/user", XDG_RUNTIME_DIR: "/run/user/1000" }),
+        ),
       )
       expect(fromHome).toEqual(Option.some("/user/.effect-lib/run/vault.sock"))
-    })
+    }),
   ))
 
 const neverRespond = () => Effect.runPromise(Effect.never)
@@ -159,7 +164,11 @@ test("a stalled or non-2xx vault fails as a keyring error instead of hanging or 
     Effect.gen(function* () {
       const stalled = yield* freshSocket
       yield* rawSocketServer(stalled, neverRespond)
-      const stalledKeyring = defaultKeyring({ socket: stalled, timeout: "100 millis", fallback: memoryKeyring({ VAULT_KEY: "stale" }) })
+      const stalledKeyring = defaultKeyring({
+        socket: stalled,
+        timeout: "100 millis",
+        fallback: memoryKeyring({ VAULT_KEY: "stale" }),
+      })
       const timeoutError = yield* Effect.flip(stalledKeyring.get("VAULT_KEY"))
       expect(timeoutError.reason).toBe("keyring")
       expect(timeoutError.message).toContain("timed out")
@@ -182,7 +191,7 @@ test("a stalled or non-2xx vault fails as a keyring error instead of hanging or 
       const redirectError = yield* Effect.flip(redirectKeyring.get("VAULT_KEY"))
       expect(redirectError.reason).toBe("keyring")
       expect(redirectError.message).toContain("unreadable")
-    })
+    }),
   ))
 
 test("socketServer fails fast on a stalled server, preserves existing parent perms, creates new dirs 0700, and rejects overly long paths", () =>
@@ -195,7 +204,11 @@ test("socketServer fails fast on a stalled server, preserves existing parent per
       // Stalled existing server: probe times out instead of hanging or replacing the live socket.
       const stalled = path.join(directory, "stalled.sock")
       yield* rawSocketServer(stalled, neverRespond)
-      const takenError = yield* socketServer(stalled, { probeTimeout: "100 millis" }).pipe(Layer.build, Effect.scoped, Effect.flip)
+      const takenError = yield* socketServer(stalled, { probeTimeout: "100 millis" }).pipe(
+        Layer.build,
+        Effect.scoped,
+        Effect.flip,
+      )
       expect(takenError).toMatchObject({ _tag: "SocketServerError" })
 
       // Pre-existing caller-managed directory keeps its permissions, while the socket itself stays 0600.
@@ -229,5 +242,5 @@ test("socketServer fails fast on a stalled server, preserves existing parent per
       const lengthError = yield* socketServer(tooLong).pipe(Layer.build, Effect.scoped, Effect.flip)
       expect(lengthError).toMatchObject({ _tag: "SocketServerError" })
       expect(lengthError.message).toContain("too long")
-    })
+    }),
   ))

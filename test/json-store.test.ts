@@ -14,7 +14,8 @@ const temporaryPath = Effect.gen(function* () {
   return path.join(directory, "nested", "settings.json")
 })
 
-const temporaryStore = <A, I>(schema: Schema.Codec<A, I>) => temporaryPath.pipe(Effect.map((path) => make(path, schema)))
+const temporaryStore = <A, I>(schema: Schema.Codec<A, I>) =>
+  temporaryPath.pipe(Effect.map((path) => make(path, schema)))
 
 // What `effect` prints with console.log, one line per call.
 const captureLogs = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
@@ -25,7 +26,7 @@ const captureLogs = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
       return { lines, log }
     }),
     ({ lines }) => effect.pipe(Effect.map(() => Array.join(lines, "\n"))),
-    ({ log }) => Effect.sync(() => log.mockRestore())
+    ({ log }) => Effect.sync(() => log.mockRestore()),
   )
 
 test("a missing file loads as none", () =>
@@ -34,7 +35,7 @@ test("a missing file loads as none", () =>
       const store = yield* temporaryStore(Settings)
       const loaded = yield* store.load
       expect(loaded).toEqual(Option.none())
-    })
+    }),
   ))
 
 test("saves pretty-printed and private, then loads the same value", () =>
@@ -49,7 +50,7 @@ test("saves pretty-printed and private, then loads the same value", () =>
       expect(info.mode & 0o777).toBe(0o600)
       const loaded = yield* store.load
       expect(loaded).toEqual(Option.some({ interval: 180 }))
-    })
+    }),
   ))
 
 test("a file that does not match the schema fails to decode", () =>
@@ -61,11 +62,13 @@ test("a file that does not match the schema fails to decode", () =>
       yield* fs.writeFileString(store.path, '{ "interval": "soon" }')
       const error = yield* Effect.flip(store.load)
       expect(error.reason).toBe("decode")
-    })
+    }),
   ))
 
-const runCli = (store: ReturnType<typeof make<typeof Settings.Type, typeof Settings.Encoded>>, args: ReadonlyArray<string>) =>
-  Command.runWith(store.commands(), { version: "0.0.0" })(args)
+const runCli = (
+  store: ReturnType<typeof make<typeof Settings.Type, typeof Settings.Encoded>>,
+  args: ReadonlyArray<string>,
+) => Command.runWith(store.commands(), { version: "0.0.0" })(args)
 
 test("config set checks each value against the schema, and get and list print it", () =>
   runTest(
@@ -79,7 +82,7 @@ test("config set checks each value against the schema, and get and list print it
       expect(name).toBe("42")
       const listed = yield* captureLogs(runCli(store, ["list"]))
       expect(listed).toBe('{\n  "interval": 180,\n  "name": "42"\n}')
-    })
+    }),
   ))
 
 test("config set refuses unknown keys and values that do not match, keeping the file", () =>
@@ -93,7 +96,7 @@ test("config set refuses unknown keys and values that do not match, keeping the 
       expect(wrongType.message).toContain("cannot set interval to soon")
       const loaded = yield* store.load
       expect(loaded).toEqual(Option.some({ interval: 1 }))
-    })
+    }),
   ))
 
 test("config unset removes optional keys only, and get fails on a key that is not set", () =>
@@ -110,11 +113,14 @@ test("config unset removes optional keys only, and get fails on a key that is no
       expect(required.message).toContain("cannot unset interval")
       const kept = yield* store.load
       expect(kept).toEqual(Option.some({ interval: 1 }))
-    })
+    }),
   ))
 
 const Nested = Schema.Struct({
-  sources: Schema.Record(Schema.String, Schema.Struct({ node: Schema.String, channels: Schema.optional(Schema.Finite) })),
+  sources: Schema.Record(
+    Schema.String,
+    Schema.Struct({ node: Schema.String, channels: Schema.optional(Schema.Finite) }),
+  ),
   tags: Schema.String.pipe(Schema.Array, Schema.optional),
 })
 
@@ -123,7 +129,9 @@ test("a dotted key reaches into nested objects for get, set and unset, still che
     Effect.gen(function* () {
       const store = yield* temporaryStore(Nested)
       const expected = Option.some({ sources: { mic: { node: "b" }, cam: { node: "c" } }, tags: ["x"] })
-      const failure = (effect: Effect.Effect<void, { readonly reason: string; readonly message: string }, FileSystem.FileSystem>) => Effect.flip(effect)
+      const failure = (
+        effect: Effect.Effect<void, { readonly reason: string; readonly message: string }, FileSystem.FileSystem>,
+      ) => Effect.flip(effect)
       yield* store.save({ sources: { mic: { node: "a", channels: 2 } }, tags: ["x"] })
       yield* set(store, Nested, "sources.mic.node", "b")
       yield* set(store, Nested, "sources.cam.node", "c")
@@ -147,5 +155,5 @@ test("a dotted key reaches into nested objects for get, set and unset, still che
       expect(required.message).toContain("cannot unset sources.mic.node")
       const kept = yield* store.load
       expect(kept).toEqual(expected)
-    })
+    }),
   ))

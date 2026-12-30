@@ -15,7 +15,9 @@ type Resolve = (hostname: string) => Effect.Effect<Resolution>
 
 // Addresses and localhost are the machine's to reach.
 const isAddressOrLocalhost = (hostname: string) =>
-  isIP(String.replace(/^\[(.*)\]$/u, "$1")(hostname)) !== 0 || hostname === "localhost" || String.endsWith(".localhost")(hostname)
+  isIP(String.replace(/^\[(.*)\]$/u, "$1")(hostname)) !== 0 ||
+  hostname === "localhost" ||
+  String.endsWith(".localhost")(hostname)
 
 // The request sent to `address`, still naming its host in the Host header. A string url keeps its url params.
 const atAddress = (request: HttpClientRequest.HttpClientRequest, url: URL, address: string) => {
@@ -25,14 +27,16 @@ const atAddress = (request: HttpClientRequest.HttpClientRequest, url: URL, addre
 }
 
 // Bun's fetch checks the certificate against `tls.serverName`, the hostname, rather than the address it connects to.
-const checkingCertificateFor = (hostname: string) => <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-  Effect.serviceOption(FetchHttpClient.RequestInit).pipe(
-    Effect.flatMap((current) => {
-      const base: BunFetchRequestInit = Option.getOrElse(current, () => ({}))
-      const init: BunFetchRequestInit = { ...base, tls: { ...base.tls, serverName: hostname } }
-      return Effect.provideService(effect, FetchHttpClient.RequestInit, init)
-    })
-  )
+const checkingCertificateFor =
+  (hostname: string) =>
+  <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    Effect.serviceOption(FetchHttpClient.RequestInit).pipe(
+      Effect.flatMap((current) => {
+        const base: BunFetchRequestInit = Option.getOrElse(current, () => ({}))
+        const init: BunFetchRequestInit = { ...base, tls: { ...base.tls, serverName: hostname } }
+        return Effect.provideService(effect, FetchHttpClient.RequestInit, init)
+      }),
+    )
 
 // Sends `request` to the address `resolve` gives its host. Falls back to the machine's resolver only when Cloudflare
 // DNS is unavailable; NXDOMAIN fails without touching the machine's resolver so its negative cache isn't poisoned.
@@ -59,7 +63,10 @@ const executeAtResolvedAddress = (client: HttpClient.HttpClient, resolve: Resolv
 
 const resolvingWith = (client: HttpClient.HttpClient, resolve: Resolve): HttpClient.HttpClient => {
   const execute = executeAtResolvedAddress(client, resolve)
-  return HttpClient.makeWith((request: Effect.Effect<HttpClientRequest.HttpClientRequest>) => request.pipe(Effect.flatMap(execute)), Effect.succeed)
+  return HttpClient.makeWith(
+    (request: Effect.Effect<HttpClientRequest.HttpClientRequest>) => request.pipe(Effect.flatMap(execute)),
+    Effect.succeed,
+  )
 }
 
 /**
@@ -88,5 +95,5 @@ export const layer = (options: CloudflareDnsOptions = {}): Layer.Layer<HttpClien
       const client = yield* HttpClient.HttpClient
       const resolve = yield* makeResolver(client, options.resolver ?? RESOLVER)
       return resolvingWith(client, resolve)
-    })
+    }),
   ).pipe(Layer.provide(FetchHttpClient.layer))

@@ -1,6 +1,21 @@
 import { expect, test } from "bun:test"
 import { BunServices } from "@effect/platform-bun"
-import { Array, type Cause, Config, ConfigProvider, Console, Effect, Layer, Option, Queue, Redacted, Schema, Stdio, Stream, Terminal } from "effect"
+import {
+  Array,
+  type Cause,
+  Config,
+  ConfigProvider,
+  Console,
+  Effect,
+  Layer,
+  Option,
+  Queue,
+  Redacted,
+  Schema,
+  Stdio,
+  Stream,
+  Terminal,
+} from "effect"
 import { Command } from "effect/cli"
 import {
   type Backend,
@@ -23,29 +38,44 @@ import { freshRuntime } from "../src/credentials/keyring.ts"
 import { keyringCommand } from "../src/keyring-command.ts"
 
 const ApiKey = secret("TEST_API_KEY", { label: "Test API key" })
-const Email = secret("TEST_EMAIL", { optional: true, sensitive: false, schema: Schema.String.check(Schema.isPattern(/^\S+@\S+$/u)) })
+const Email = secret("TEST_EMAIL", {
+  optional: true,
+  sensitive: false,
+  schema: Schema.String.check(Schema.isPattern(/^\S+@\S+$/u)),
+})
 const Port = secret("TEST_PORT", { schema: Schema.FiniteFromString })
 
 // Runs with only `env` as the environment and `keyring` as the keyring, never the real ones.
-const provided = <A, E>(effect: Effect.Effect<A, E, BunServices.BunServices | Keyring>, env: Record<string, string> = {}, keyring: Keyring = memoryKeyring()) =>
+const provided = <A, E>(
+  effect: Effect.Effect<A, E, BunServices.BunServices | Keyring>,
+  env: Record<string, string> = {},
+  keyring: Keyring = memoryKeyring(),
+) =>
   effect.pipe(
     Effect.provide(layer(keyring)),
     Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnvRecord(env)),
-    Effect.provide(BunServices.layer)
+    Effect.provide(BunServices.layer),
   )
 
-const run = <A, E>(effect: Effect.Effect<A, E, BunServices.BunServices | Keyring>, env: Record<string, string> = {}, keyring: Keyring = memoryKeyring()) =>
-  provided(effect, env, keyring).pipe(Effect.runPromise)
+const run = <A, E>(
+  effect: Effect.Effect<A, E, BunServices.BunServices | Keyring>,
+  env: Record<string, string> = {},
+  keyring: Keyring = memoryKeyring(),
+) => provided(effect, env, keyring).pipe(Effect.runPromise)
 
 test("the environment wins over the keyring", () =>
   run(
     ApiKey.resolve.pipe(Effect.map((key) => expect(Redacted.value(key)).toBe("from-env"))),
     { TEST_API_KEY: "from-env" },
-    memoryKeyring({ TEST_API_KEY: "stored" })
+    memoryKeyring({ TEST_API_KEY: "stored" }),
   ))
 
 test("falls back to the keyring when the environment is unset or blank, trimming the value", () =>
-  run(ApiKey.resolve.pipe(Effect.map((key) => expect(Redacted.value(key)).toBe("stored"))), { TEST_API_KEY: "  " }, memoryKeyring({ TEST_API_KEY: " stored\n" })))
+  run(
+    ApiKey.resolve.pipe(Effect.map((key) => expect(Redacted.value(key)).toBe("stored"))),
+    { TEST_API_KEY: "  " },
+    memoryKeyring({ TEST_API_KEY: " stored\n" }),
+  ))
 
 test("a missing required secret fails; a missing optional one is none", () =>
   run(
@@ -55,7 +85,7 @@ test("a missing required secret fails; a missing optional one is none", () =>
       expect(error.message).toContain("TEST_API_KEY")
       const email = yield* Email.resolve
       expect(email).toEqual(Option.none())
-    })
+    }),
   ))
 
 test("decodes with the schema and rejects values that do not match", () =>
@@ -98,16 +128,18 @@ const working = (entries: Map<string, string>): Backend => ({
 
 test("recovers through the next backend when the first fails", () => {
   const failures = { count: 0 }
-  const keyring = fromBackends([failing(failures), working(new Map([["TEST_API_KEY", "recovered"]]))], { retryDelay: "1 millis" })
+  const keyring = fromBackends([failing(failures), working(new Map([["TEST_API_KEY", "recovered"]]))], {
+    retryDelay: "1 millis",
+  })
   return run(
     ApiKey.resolve.pipe(
       Effect.map((key) => {
         expect(Redacted.value(key)).toBe("recovered")
         expect(failures.count).toBe(1)
-      })
+      }),
     ),
     {},
-    keyring
+    keyring,
   )
 })
 
@@ -158,13 +190,16 @@ test("login --force without a terminal keeps what is stored", () => {
       expect(stored).toEqual(Option.some("stored"))
     }),
     {},
-    keyring
+    keyring,
   )
 })
 
 test("login keeps a secret the locked vault holds instead of failing", () => {
   const locked: Keyring = {
-    get: (name) => Effect.fail(new CredentialsError({ secret: name, reason: "locked", message: `${name} is in the vault, which is locked` })),
+    get: (name) =>
+      Effect.fail(
+        new CredentialsError({ secret: name, reason: "locked", message: `${name} is in the vault, which is locked` }),
+      ),
     set: () => Effect.void,
     remove: () => Effect.succeed(false),
   }
@@ -173,18 +208,25 @@ test("login keeps a secret the locked vault holds instead of failing", () => {
 
 test("login refuses an environment value that does not match the schema", () =>
   run(
-    Effect.flip(make([Port]).login({ fromEnv: true })).pipe(Effect.map((error) => expect(Schema.is(CredentialsError)(error) && error.reason).toBe("invalid"))),
-    { TEST_PORT: "eighty" }
+    Effect.flip(make([Port]).login({ fromEnv: true })).pipe(
+      Effect.map((error) => expect(Schema.is(CredentialsError)(error) && error.reason).toBe("invalid")),
+    ),
+    { TEST_PORT: "eighty" },
   ))
 
 test("lookup tells the environment from the keyring", () =>
   run(
     Effect.gen(function* () {
       const found = yield* Effect.all([ApiKey.lookup, Port.lookup, Email.lookup], { concurrency: 1 })
-      expect(Array.map(found, Option.map((entry) => entry.source))).toEqual([Option.some("env"), Option.some("keyring"), Option.none()])
+      expect(
+        Array.map(
+          found,
+          Option.map((entry) => entry.source),
+        ),
+      ).toEqual([Option.some("env"), Option.some("keyring"), Option.none()])
     }),
     { TEST_API_KEY: "from-env" },
-    memoryKeyring({ TEST_API_KEY: "stored", TEST_PORT: "1" })
+    memoryKeyring({ TEST_API_KEY: "stored", TEST_PORT: "1" }),
   ))
 
 test("logout removes stored secrets", () => {
@@ -196,7 +238,7 @@ test("logout removes stored secrets", () => {
       expect(stored).toEqual(Option.none())
     }),
     {},
-    keyring
+    keyring,
   )
 })
 
@@ -220,7 +262,7 @@ test("generate stores a random key and replaces a stored one only when asked", (
       expect(second).not.toBe(first)
     }),
     {},
-    keyring
+    keyring,
   )
 })
 
@@ -232,12 +274,15 @@ test("exists finds a stored key and fails with missing for another, reading the 
       expect(error.reason).toBe("missing")
     }),
     { TEST_EMAIL: "me@example.com" },
-    memoryKeyring({ TEST_API_KEY: "stored" })
+    memoryKeyring({ TEST_API_KEY: "stored" }),
   ))
 
 test("envOnlyLayer reads the environment only and refuses to store", () => {
   const resolveEnvOnly = <A, E>(effect: Effect.Effect<A, E, Keyring>, env: Record<string, string>) =>
-    effect.pipe(Effect.provide(envOnlyLayer), Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnvRecord(env)))
+    effect.pipe(
+      Effect.provide(envOnlyLayer),
+      Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnvRecord(env)),
+    )
   return Effect.gen(function* () {
     const key = yield* resolveEnvOnly(ApiKey.resolve, { TEST_API_KEY: "from-env" })
     expect(Redacted.value(key)).toBe("from-env")
@@ -291,7 +336,7 @@ const testTerminal = (inputs: ReadonlyArray<Terminal.UserInput>, displayed: stri
         Effect.sync(() => {
           displayed.push(text)
         }),
-    })
+    }),
   )
 
 test("`elib keyring set` prompts without echoing the secret and rejects blank answers", () => {
@@ -307,20 +352,24 @@ test("`elib keyring set` prompts without echoing the secret and rejects blank an
     expect(rendered).toContain("MY_API_KEY")
     expect(rendered).toContain("required")
   })
-  const testLayer = Layer.mergeAll(layer(keyring), testTerminal(typedInputs(["", "super-secret-value"]), displayed)).pipe(
-    Layer.provideMerge(BunServices.layer)
-  )
+  const testLayer = Layer.mergeAll(
+    layer(keyring),
+    testTerminal(typedInputs(["", "super-secret-value"]), displayed),
+  ).pipe(Layer.provideMerge(BunServices.layer))
   return program.pipe(Effect.provide(testLayer), Effect.runPromise)
 })
 
 test("`elib keyring set --stdin` and `remove` store piped values, validate input, and delete entries", () => {
   const keyring = memoryKeyring()
   const lines: string[] = []
-  const captureConsole = { ...globalThis.console, log: (...args: ReadonlyArray<string>) => void lines.push(Array.join(args, " ")) }
+  const captureConsole = {
+    ...globalThis.console,
+    log: (...args: ReadonlyArray<string>) => void lines.push(Array.join(args, " ")),
+  }
   const cli = Command.runWith(keyringCommand, { version: "test" })
   const runCli = (args: ReadonlyArray<string>, stdin: string | Uint8Array = "") => {
     const testLayer = Layer.mergeAll(piped(stdin), layer(keyring), Layer.succeed(Console.Console, captureConsole)).pipe(
-      Layer.provideMerge(BunServices.layer)
+      Layer.provideMerge(BunServices.layer),
     )
     return cli(args).pipe(Effect.provide(testLayer))
   }
@@ -358,7 +407,10 @@ test("fresh processes use the current Bun unless the app is standalone", () => {
 })
 
 test("classic standalone builds can use their embedded CLI without Bun on PATH", () => {
-  expect(freshRuntime(true, "/opt/app", () => Option.none())).toEqual({ executable: "/opt/app", env: { BUN_BE_BUN: "1" } })
+  expect(freshRuntime(true, "/opt/app", () => Option.none())).toEqual({
+    executable: "/opt/app",
+    env: { BUN_BE_BUN: "1" },
+  })
 })
 
 // Touches the real OS keyring, under its own service: CREDENTIALS_SMOKE=1 bun test credentials
@@ -376,6 +428,6 @@ test.skipIf(!smoke)("round-trips through Bun.secrets, in process and in a fresh 
       expect(removed).toBe(true)
       const gone = yield* keyring.get("SMOKE")
       expect(gone).toEqual(Option.none())
-    })
+    }),
   )
 })

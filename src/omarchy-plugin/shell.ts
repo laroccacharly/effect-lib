@@ -12,13 +12,18 @@ export interface ShellPlugin {
   readonly enabled: boolean
 }
 
-const ShellPlugins = Schema.Struct({ id: Schema.String, enabled: Schema.Boolean }).pipe(Schema.Array, Schema.fromJsonString)
+const ShellPlugins = Schema.Struct({ id: Schema.String, enabled: Schema.Boolean }).pipe(
+  Schema.Array,
+  Schema.fromJsonString,
+)
 
 const commandLine = (command: string, args: readonly string[]) => Array.join([command, ...args], " ")
 
 const run = (command: string, args: readonly string[]) =>
   runToEnd(ChildProcess.make(command, args, { stdout: "pipe", stderr: "pipe" })).pipe(
-    Effect.mapError((cause) => new OmarchyPluginError({ message: `could not run ${commandLine(command, args)}: ${cause.message}` }))
+    Effect.mapError(
+      (cause) => new OmarchyPluginError({ message: `could not run ${commandLine(command, args)}: ${cause.message}` }),
+    ),
   )
 
 const failure = (command: string, args: readonly string[], code: number, stderr: string) => {
@@ -40,12 +45,15 @@ const runOrFail = Effect.fnUntraced(function* runOrFail(command: string, args: r
 })
 
 // Discovery and restarts finish after their command returns, so the result is polled for.
-const pollUntilTrue = (check: Effect.Effect<boolean, OmarchyPluginError, Spawner>, attempts: number, spacing: `${number} millis`) =>
-  check.pipe(Effect.repeat({ schedule: Schedule.spaced(spacing), times: attempts, until: (done) => done }))
+const pollUntilTrue = (
+  check: Effect.Effect<boolean, OmarchyPluginError, Spawner>,
+  attempts: number,
+  spacing: `${number} millis`,
+) => check.pipe(Effect.repeat({ schedule: Schedule.spaced(spacing), times: attempts, until: (done) => done }))
 
 export const isShellRunning: Effect.Effect<boolean, never, Spawner> = run("omarchy-shell", ["shell", "ping"]).pipe(
   Effect.map(({ stdout, code }) => code === 0 && String.trim(stdout) === "ok"),
-  Effect.orElseSucceed(() => false)
+  Effect.orElseSucceed(() => false),
 )
 
 export const requireShell: Effect.Effect<void, OmarchyPluginError, Spawner> = Effect.gen(function* () {
@@ -55,12 +63,15 @@ export const requireShell: Effect.Effect<void, OmarchyPluginError, Spawner> = Ef
 })
 
 // Every plugin the running shell knows about, keyed by id.
-export const listPlugins: Effect.Effect<ReadonlyMap<string, ShellPlugin>, OmarchyPluginError, Spawner> = runOrFail("omarchy-shell", ["shell", "listPlugins"]).pipe(
+export const listPlugins: Effect.Effect<ReadonlyMap<string, ShellPlugin>, OmarchyPluginError, Spawner> = runOrFail(
+  "omarchy-shell",
+  ["shell", "listPlugins"],
+).pipe(
   Effect.flatMap((stdout) => Schema.decodeEffect(ShellPlugins)(stdout || "[]")),
   Effect.mapBoth({
     onFailure: (cause) => new OmarchyPluginError({ message: `could not list the shell's plugins: ${cause.message}` }),
     onSuccess: (plugins) => new Map(Array.map(plugins, (plugin) => [plugin.id, plugin])),
-  })
+  }),
 )
 
 export const isEnabled = (id: string) => listPlugins.pipe(Effect.map((plugins) => plugins.get(id)?.enabled === true))
@@ -68,16 +79,20 @@ export const isEnabled = (id: string) => listPlugins.pipe(Effect.map((plugins) =
 export const isDiscovered = (id: string) => listPlugins.pipe(Effect.map((plugins) => plugins.has(id)))
 
 // True once `check` holds, false when it still does not after about five seconds.
-export const rescanUntil = Effect.fnUntraced(function* rescanUntil(check: Effect.Effect<boolean, OmarchyPluginError, Spawner>) {
+export const rescanUntil = Effect.fnUntraced(function* rescanUntil(
+  check: Effect.Effect<boolean, OmarchyPluginError, Spawner>,
+) {
   yield* runOrFail("omarchy-shell", ["shell", "rescanPlugins"])
   return yield* pollUntilTrue(check, 50, "100 millis")
 })
 
 export const validate = (root: string) => runOrFail("omarchy", ["plugin", "validate", root]).pipe(Effect.asVoid)
 
-const sectionArgs = (section: Option.Option<string>) => Option.match(section, { onNone: () => [], onSome: (name) => ["--section", name] })
+const sectionArgs = (section: Option.Option<string>) =>
+  Option.match(section, { onNone: () => [], onSome: (name) => ["--section", name] })
 
-export const enable = (id: string, section: Option.Option<string>) => runOrFail("omarchy", ["plugin", "enable", id, ...sectionArgs(section)]).pipe(Effect.asVoid)
+export const enable = (id: string, section: Option.Option<string>) =>
+  runOrFail("omarchy", ["plugin", "enable", id, ...sectionArgs(section)]).pipe(Effect.asVoid)
 
 export const disable = (id: string) => runOrFail("omarchy", ["plugin", "disable", id]).pipe(Effect.asVoid)
 

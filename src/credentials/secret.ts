@@ -45,20 +45,24 @@ export interface Secret<Name extends string, A = string, Optional extends boolea
   readonly optional: Optional
   readonly exportAs: string
   // The environment first, then the keyring.
-  readonly resolve: Effect.Effect<Optional extends true ? Option.Option<Value<Name, A>> : Value<Name, A>, CredentialsError, Keyring>
+  readonly resolve: Effect.Effect<
+    Optional extends true ? Option.Option<Value<Name, A>> : Value<Name, A>,
+    CredentialsError,
+    Keyring
+  >
 }
 
 const present = (text: Option.Option<string>) =>
   text.pipe(
     Option.map(String.trim),
-    Option.filter((value) => value !== "")
+    Option.filter((value) => value !== ""),
   )
 
 // A secret read from the environment variable `name`, otherwise from the keyring entry `name`.
 // Apps that declare the same name share the stored value.
 export const secret = <const Name extends string, A = string, const Optional extends boolean = false>(
   name: Name,
-  options: SecretOptions<A, Optional> = {}
+  options: SecretOptions<A, Optional> = {},
 ): Secret<Name, A, Optional> => {
   const label = options.label ?? name
   const optional = (options.optional ?? false) as Optional
@@ -67,7 +71,7 @@ export const secret = <const Name extends string, A = string, const Optional ext
 
   const fromEnv = Config.option(Config.String(name)).pipe(
     Effect.map(present),
-    Effect.orElseSucceed(() => Option.none<string>())
+    Effect.orElseSucceed(() => Option.none<string>()),
   )
 
   const lookup = Effect.gen(function* () {
@@ -82,7 +86,11 @@ export const secret = <const Name extends string, A = string, const Optional ext
   })
 
   const invalid = (source: string) => (error: Schema.SchemaError) =>
-    new CredentialsError({ secret: name, reason: "invalid", message: `${label} (${name}) from the ${source} is invalid: ${error.message}` })
+    new CredentialsError({
+      secret: name,
+      reason: "invalid",
+      message: `${label} (${name}) from the ${source} is invalid: ${error.message}`,
+    })
 
   const resolveOption = Effect.gen(function* () {
     const found = yield* lookup
@@ -97,10 +105,16 @@ export const secret = <const Name extends string, A = string, const Optional ext
     Effect.flatMap(
       Option.match({
         onNone: () =>
-          Effect.fail(new CredentialsError({ secret: name, reason: "missing", message: `${label} is not set: export ${name} or store it with the login command` })),
+          Effect.fail(
+            new CredentialsError({
+              secret: name,
+              reason: "missing",
+              message: `${label} is not set: export ${name} or store it with the login command`,
+            }),
+          ),
         onSome: Effect.succeed,
-      })
-    )
+      }),
+    ),
   )
 
   const pickResolve = () => {
@@ -114,10 +128,12 @@ export const secret = <const Name extends string, A = string, const Optional ext
   const validate = (text: string) =>
     decode(String.trim(text)).pipe(
       Effect.asVoid,
-      Effect.mapError((error) => error.message)
+      Effect.mapError((error) => error.message),
     )
 
-  const save = Effect.fn("credentials.save")(function* (text: string): Effect.fn.Return<void, CredentialsError, Keyring> {
+  const save = Effect.fn("credentials.save")(function* (
+    text: string,
+  ): Effect.fn.Return<void, CredentialsError, Keyring> {
     const trimmed = String.trim(text)
     yield* decode(trimmed).pipe(Effect.mapError(invalid("input")))
     const keyring = yield* Keyring
@@ -129,5 +145,16 @@ export const secret = <const Name extends string, A = string, const Optional ext
     return yield* keyring.remove(name)
   })
 
-  return { name, label, optional, sensitive: options.sensitive ?? true, exportAs: options.exportAs ?? name, lookup, resolve, save, remove, validate }
+  return {
+    name,
+    label,
+    optional,
+    sensitive: options.sensitive ?? true,
+    exportAs: options.exportAs ?? name,
+    lookup,
+    resolve,
+    save,
+    remove,
+    validate,
+  }
 }

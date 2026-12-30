@@ -1,16 +1,31 @@
-import { Array, Context, type Duration, Effect, Layer, Option, Predicate, Record, Schedule, Schema, String } from "effect"
+import {
+  Array,
+  Context,
+  type Duration,
+  Effect,
+  Layer,
+  Option,
+  Predicate,
+  Record,
+  Schedule,
+  Schema,
+  String,
+} from "effect"
 
 // One service for every app, so apps that declare the same secret name share the stored value.
 export const SERVICE = "effect-lib/credentials"
 
-export class CredentialsError extends Schema.TaggedError<CredentialsError, { readonly brand: unique symbol }>()("CredentialsError", {
-  // The secret's name, like OPENAI_API_KEY.
-  secret: Schema.String,
-  // missing: in neither the environment nor the keyring; invalid: does not match the schema; keyring: the OS keyring failed;
-  // exists: the keyring already has it and overwriting was not asked for; locked: the keyring is locked, or refused the password to unlock it.
-  reason: Schema.Literals(["missing", "invalid", "keyring", "exists", "locked"]),
-  message: Schema.String,
-}) {}
+export class CredentialsError extends Schema.TaggedError<CredentialsError, { readonly brand: unique symbol }>()(
+  "CredentialsError",
+  {
+    // The secret's name, like OPENAI_API_KEY.
+    secret: Schema.String,
+    // missing: in neither the environment nor the keyring; invalid: does not match the schema; keyring: the OS keyring failed;
+    // exists: the keyring already has it and overwriting was not asked for; locked: the keyring is locked, or refused the password to unlock it.
+    reason: Schema.Literals(["missing", "invalid", "keyring", "exists", "locked"]),
+    message: Schema.String,
+  },
+) {}
 
 // Raw keyring access, one entry per name; get is none when the entry does not exist.
 export interface Keyring {
@@ -27,9 +42,12 @@ export interface Backend {
   readonly remove: (name: string) => Effect.Effect<boolean, KeyringBackendError>
 }
 
-export class KeyringBackendError extends Schema.TaggedError<KeyringBackendError, { readonly brand: unique symbol }>()("KeyringBackendError", {
-  message: Schema.String,
-}) {}
+export class KeyringBackendError extends Schema.TaggedError<KeyringBackendError, { readonly brand: unique symbol }>()(
+  "KeyringBackendError",
+  {
+    message: Schema.String,
+  },
+) {}
 
 const describe = <C>(cause: C) => {
   if (Predicate.isError(cause)) {
@@ -55,7 +73,12 @@ process.stdout.write(JSON.stringify(result ?? null))
 `
 
 const FreshRequest = Schema.fromJsonString(
-  Schema.Struct({ op: Schema.String, service: Schema.String, name: Schema.String, value: Schema.optionalKey(Schema.String) })
+  Schema.Struct({
+    op: Schema.String,
+    service: Schema.String,
+    name: Schema.String,
+    value: Schema.optionalKey(Schema.String),
+  }),
 )
 type FreshRequest = typeof FreshRequest.Type
 
@@ -73,7 +96,9 @@ export const freshRuntime = (standalone: boolean, execPath: string, findBun: () 
 
 const runFresh = (request: string) =>
   backendCall(() => {
-    const runtime = freshRuntime(Bun.isStandaloneExecutable, process.execPath, () => Option.fromNullOr(Bun.which("bun")))
+    const runtime = freshRuntime(Bun.isStandaloneExecutable, process.execPath, () =>
+      Option.fromNullOr(Bun.which("bun")),
+    )
     // Keep the request on stdin so the secret never appears in argv.
     const child = Bun.spawn([runtime.executable, "-e", freshScript], {
       env: { ...process.env, ...runtime.env },
@@ -85,12 +110,16 @@ const runFresh = (request: string) =>
   })
 
 const fresh = Effect.fnUntraced(function* <A, I>(schema: Schema.Codec<A, I>, request: FreshRequest) {
-  const encoded = yield* Schema.encodeEffect(FreshRequest)(request).pipe(Effect.mapError((error) => new KeyringBackendError({ message: error.message })))
+  const encoded = yield* Schema.encodeEffect(FreshRequest)(request).pipe(
+    Effect.mapError((error) => new KeyringBackendError({ message: error.message })),
+  )
   const [stdout, stderr, code] = yield* runFresh(encoded)
   if (code !== 0) {
     return yield* new KeyringBackendError({ message: String.trim(stderr) || `keyring subprocess exited with ${code}` })
   }
-  return yield* Schema.decodeEffect(Schema.fromJsonString(schema))(stdout).pipe(Effect.mapError((error) => new KeyringBackendError({ message: error.message })))
+  return yield* Schema.decodeEffect(Schema.fromJsonString(schema))(stdout).pipe(
+    Effect.mapError((error) => new KeyringBackendError({ message: error.message })),
+  )
 })
 
 // Bun.secrets in a new process, which opens a new keyring connection.
@@ -108,7 +137,10 @@ export interface RecoveryOptions {
 }
 
 // The first backend's answer that does not fail; otherwise fails with every failure, in order.
-const firstSucceeding = <A>(backends: ReadonlyArray<Backend>, run: (backend: Backend) => Effect.Effect<A, KeyringBackendError>) => {
+const firstSucceeding = <A>(
+  backends: ReadonlyArray<Backend>,
+  run: (backend: Backend) => Effect.Effect<A, KeyringBackendError>,
+) => {
   const tryFrom = (index: number, failures: ReadonlyArray<string>): Effect.Effect<A, KeyringBackendError> =>
     Option.match(Array.get(backends, index), {
       onNone: () => Effect.fail(new KeyringBackendError({ message: Array.join(failures, "; then ") })),
@@ -121,15 +153,18 @@ const firstSucceeding = <A>(backends: ReadonlyArray<Backend>, run: (backend: Bac
 export const fromBackends = (backends: ReadonlyArray<Backend>, options: RecoveryOptions = {}): Keyring => {
   const attempt = <A>(name: string, action: string, run: (backend: Backend) => Effect.Effect<A, KeyringBackendError>) =>
     firstSucceeding(backends, run).pipe(
-      Effect.retry({ schedule: Schedule.exponential(options.retryDelay ?? "200 millis"), times: options.retryTimes ?? 3 }),
+      Effect.retry({
+        schedule: Schedule.exponential(options.retryDelay ?? "200 millis"),
+        times: options.retryTimes ?? 3,
+      }),
       Effect.mapError(
         (cause) =>
           new CredentialsError({
             secret: name,
             reason: "keyring",
             message: `could not ${action} ${name} in the OS keyring (${cause.message}); on Linux this needs a running secret service such as GNOME Keyring`,
-          })
-      )
+          }),
+      ),
     )
 
   return {
@@ -140,7 +175,8 @@ export const fromBackends = (backends: ReadonlyArray<Backend>, options: Recovery
 }
 
 // The OS keyring through Bun.secrets, falling back to a fresh process and retrying while the daemon restarts.
-export const bunKeyring = (service = SERVICE, options: RecoveryOptions = {}): Keyring => fromBackends([inProcess(service), freshProcess(service)], options)
+export const bunKeyring = (service = SERVICE, options: RecoveryOptions = {}): Keyring =>
+  fromBackends([inProcess(service), freshProcess(service)], options)
 
 // An in-memory keyring for tests.
 export const memoryKeyring = (initial: Readonly<Record<string, string>> = {}): Keyring => {
@@ -161,6 +197,13 @@ export const layer = (keyring: Keyring): Layer.Layer<Keyring> => Layer.succeed(K
 // and login fails instead of storing.
 export const envOnlyLayer: Layer.Layer<Keyring> = layer({
   get: () => Effect.succeedNone,
-  set: (name) => Effect.fail(new CredentialsError({ secret: name, reason: "keyring", message: `no keyring here: set ${name} in the environment` })),
+  set: (name) =>
+    Effect.fail(
+      new CredentialsError({
+        secret: name,
+        reason: "keyring",
+        message: `no keyring here: set ${name} in the environment`,
+      }),
+    ),
   remove: () => Effect.succeed(false),
 })

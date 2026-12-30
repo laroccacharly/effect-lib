@@ -11,6 +11,6 @@ export const run = <S extends Settings>(options: DeployOptions<S>, { version }: 
   Command.run(deploy.command, { version }).pipe(
     Effect.catchTags({ DeployError: reportFailure, CredentialsError: reportFailure, JsonStoreError: reportFailure }),
     Effect.provide([BunServices.layer, deploy.credentials.layer(defaultKeyring())]),
-    BunRuntime.runMain
+    BunRuntime.runMain,
   )
 }

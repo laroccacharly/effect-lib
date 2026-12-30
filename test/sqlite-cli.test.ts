@@ -42,7 +42,7 @@ test("writes a query's rows as CSV, keeping large integers exact", () =>
       expect(stdout).toBe(`2 rows written to ${output}\n`)
       const csv = yield* fs.readFileString(output)
       expect(csv).toBe('id,title,score,data\n9007199254740993,"a ""quoted"", title",1.5,00ff\n2,,,\n')
-    })
+    }),
   ))
 
 test("writes to a timestamped file under /tmp/<name> by default", () =>
@@ -56,19 +56,22 @@ test("writes to a timestamped file under /tmp/<name> by default", () =>
       const [file] = yield* fs.readDirectory(`/tmp/${name}`)
       const csv = yield* fs.readFileString(`/tmp/${name}/${file}`)
       expect(csv).toBe("one\n1\n")
-    })
+    }),
   ))
 
 test("says when a query returns no rows", () =>
   runTest(
     Effect.gen(function* () {
       const { fs, database, output } = yield* setup
-      const { stdout, code } = yield* runBun([cli, "app", database, "sql", "SELECT * FROM notes WHERE id = 0", "-o", output], {})
+      const { stdout, code } = yield* runBun(
+        [cli, "app", database, "sql", "SELECT * FROM notes WHERE id = 0", "-o", output],
+        {},
+      )
       expect(Number(code)).toBe(0)
       expect(stdout).toBe(`No rows; wrote an empty file to ${output}\n`)
       const csv = yield* fs.readFileString(output)
       expect(csv).toBe("")
-    })
+    }),
   ))
 
 test("refuses writes and reports SQLite's reason without a stack trace", () =>
@@ -84,7 +87,7 @@ test("refuses writes and reports SQLite's reason without a stack trace", () =>
       expect(badColumn).toContain("no such column: nope")
       expect(noDatabase).toContain(`Query on ${missing} failed: unable to open database file`)
       expect(created).toEqual([false, false])
-    })
+    }),
   ))
 
 test("a query cannot create a file through VACUUM INTO, alone or after another statement", () =>
@@ -99,5 +102,5 @@ test("a query cannot create a file through VACUUM INTO, alone or after another s
       expect(alone).toContain("must start with SELECT or WITH")
       expect(commented).toContain("must start with SELECT or WITH")
       expect(copied).toBe(false)
-    })
+    }),
   ))

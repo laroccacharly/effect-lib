@@ -29,19 +29,21 @@ export class PulseClient extends Context.Service<
 >()("effect-lib/pulse/client/PulseClient") {}
 
 export const make = Effect.fn("pulse.make")(function* (
-  options: PulseClientOptions = {}
+  options: PulseClientOptions = {},
 ): Effect.fn.Return<PulseClient["Service"], never, HttpClient.HttpClient | Keyring> {
   const api = yield* apiClient(options.origin ?? ORIGIN)
   const http = HttpClient.filterStatusOk(api.http)
 
-  const ping = Effect.fn("PulseClient.ping")(function* ping(host = hostname()): Effect.fn.Return<void, PulseError | CredentialsError> {
+  const ping = Effect.fn("PulseClient.ping")(function* ping(
+    host = hostname(),
+  ): Effect.fn.Return<void, PulseError | CredentialsError> {
     const apiKey = yield* api.resolve(ApiKey)
     return yield* HttpClientRequest.post("/api/ping").pipe(
       HttpClientRequest.bearerToken(Redacted.value(apiKey)),
       HttpClientRequest.bodyJsonUnsafe({ host }),
       http.execute,
       Effect.asVoid,
-      Effect.mapError((error) => new PulseError({ message: `could not ping pulse for ${host}: ${error.message}` }))
+      Effect.mapError((error) => new PulseError({ message: `could not ping pulse for ${host}: ${error.message}` })),
     )
   })
 
@@ -49,8 +51,9 @@ export const make = Effect.fn("pulse.make")(function* (
 })
 
 // Needs an HttpClient (FetchHttpClient.layer) and the Keyring the API key is read from.
-export const layer = (options: PulseClientOptions = {}): Layer.Layer<PulseClient, never, HttpClient.HttpClient | Keyring> =>
-  Layer.effect(PulseClient, make(options))
+export const layer = (
+  options: PulseClientOptions = {},
+): Layer.Layer<PulseClient, never, HttpClient.HttpClient | Keyring> => Layer.effect(PulseClient, make(options))
 
 export interface HeartbeatOptions extends PulseClientOptions {
   // Defaults to one hour, well under the server's alert delay.
@@ -75,7 +78,7 @@ export const heartbeat = (options: HeartbeatOptions = {}): Layer.Layer<never, ne
         Effect.retry({ schedule: Schedule.spaced(options.retryDelay ?? Duration.seconds(30)), times: RETRIES }),
         Effect.ignore,
         Effect.repeat(Schedule.spaced(options.interval ?? Duration.hours(1))),
-        Effect.forkScoped
+        Effect.forkScoped,
       )
-    })
+    }),
   )

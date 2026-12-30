@@ -4,7 +4,9 @@ import { Command } from "effect/cli"
 import { layer, logsCommand, path, withLogger } from "../src/logger/index.ts"
 import { runTest } from "./harness.ts"
 
-class CliFailure extends Schema.TaggedError<CliFailure, { readonly brand: unique symbol }>()("CliFailure", { message: Schema.String }) {}
+class CliFailure extends Schema.TaggedError<CliFailure, { readonly brand: unique symbol }>()("CliFailure", {
+  message: Schema.String,
+}) {}
 
 interface Options {
   readonly name: string
@@ -21,7 +23,8 @@ const temporaryOptions = Effect.gen(function* () {
   return options
 })
 
-const cli = (options: Options, args: ReadonlyArray<string>) => Command.runWith(logsCommand(options), { version: "0.0.0" })(args)
+const cli = (options: Options, args: ReadonlyArray<string>) =>
+  Command.runWith(logsCommand(options), { version: "0.0.0" })(args)
 
 // What `effect` prints with console.log, one line per call.
 const captureLogs = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
@@ -32,7 +35,7 @@ const captureLogs = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
       return { lines, log }
     }),
     ({ lines }) => effect.pipe(Effect.map(() => Array.join(lines, "\n"))),
-    ({ log }) => Effect.sync(() => log.mockRestore())
+    ({ log }) => Effect.sync(() => log.mockRestore()),
   )
 
 const Entry = Schema.fromJsonString(
@@ -40,12 +43,13 @@ const Entry = Schema.fromJsonString(
     level: Schema.String,
     message: Schema.Json,
     annotations: Schema.optional(Schema.Record(Schema.String, Schema.Json)),
-  })
+  }),
 )
 const decodeEntry = Schema.decodeEffect(Entry)
 
 // The entries in a file of JSON lines, in order.
-const entriesIn = (text: string) => Effect.forEach(String.split(String.trimEnd(text), "\n"), (line) => decodeEntry(line), { concurrency: 1 })
+const entriesIn = (text: string) =>
+  Effect.forEach(String.split(String.trimEnd(text), "\n"), (line) => decodeEntry(line), { concurrency: 1 })
 
 const encodeLine = Schema.encodeEffect(Schema.fromJsonString(Schema.Record(Schema.String, Schema.String)))
 
@@ -74,10 +78,11 @@ const followWhileAppending = (options: Options, args: ReadonlyArray<string>, tex
       yield* fs.writeFileString(path(options), text, { flag: "a" })
       yield* Effect.sleep("700 millis")
       yield* Fiber.interrupt(fiber)
-    })
+    }),
   )
 
-const modeOf = (file: string) => FileSystem.FileSystem.use((fs) => fs.stat(file)).pipe(Effect.map((info) => info.mode & 0o777))
+const modeOf = (file: string) =>
+  FileSystem.FileSystem.use((fs) => fs.stat(file)).pipe(Effect.map((info) => info.mode & 0o777))
 
 test("appends JSON lines to <directory>/<name>.log, creating the directory", () =>
   runTest(
@@ -105,7 +110,7 @@ test("appends JSON lines to <directory>/<name>.log, creating the directory", () 
       expect(lines[0]?.annotations).toEqual({ port: 3000 })
       const modes = yield* Effect.all([modeOf(options.directory), modeOf(path(options))], { concurrency: 1 })
       expect(modes).toEqual([0o700, 0o600])
-    })
+    }),
   ))
 
 test("defaults to $XDG_STATE_HOME/<name>/<name>.log", () =>
@@ -129,10 +134,10 @@ test("defaults to $XDG_STATE_HOME/<name>/<name>.log", () =>
             }
             // oxlint-disable-next-line effecttsgo/process-env-in-effect -- restores it
             process.env["XDG_STATE_HOME"] = previous
-          })
+          }),
       )
       expect(path({ name: "app" })).toBe("/state/app/app.log")
-    })
+    }),
   ))
 
 test("logs show prints the last entries, filtered by level or text, pretty or as JSON", () =>
@@ -158,7 +163,7 @@ test("logs show prints the last entries, filtered by level or text, pretty or as
       expect(Array.map(warningEntries, (entry) => entry.message)).toEqual(["slow request", "failed"])
       const grepped = yield* captureLogs(cli(options, ["show", "--grep", "SLOW"]))
       expect(grepped).toEndWith("WARN  slow request")
-    })
+    }),
   ))
 
 test("logs show --follow prints entries appended after it started", () =>
@@ -170,7 +175,7 @@ test("logs show --follow prints entries appended after it started", () =>
       const output = yield* followWhileAppending(options, ["show", "-n", "0", "--follow"], `${later}\n`)
       expect(output).toEndWith("INFO  later")
       expect(output).not.toContain("started")
-    })
+    }),
   ))
 
 test("logs path prints the file, and logs clear empties it", () =>
@@ -185,7 +190,7 @@ test("logs path prints the file, and logs clear empties it", () =>
       expect(cleared).toBe(`Cleared ${path(options)}`)
       const text = yield* fs.readFileString(path(options))
       expect(text).toBe("")
-    })
+    }),
   ))
 
 test("logs show reads a log larger than its read chunk from the end", () =>
@@ -198,15 +203,18 @@ test("logs show reads a log larger than its read chunk from the end", () =>
       const count = 3000
       const lines = yield* Effect.forEach(
         Array.range(0, count - 1),
-        (index) => logLine({ level: levels[index % 2] ?? "INFO", message: `entry ${index}`, padding: String.repeat(100)("x") }),
-        { concurrency: 1 }
+        (index) =>
+          logLine({ level: levels[index % 2] ?? "INFO", message: `entry ${index}`, padding: String.repeat(100)("x") }),
+        { concurrency: 1 },
       )
       yield* fs.writeFileString(path(options), `${Array.join(lines, "\n")}\n{"level":"INFO","mess`)
 
       const output = yield* captureLogs(cli(options, ["show", "-n", "1200", "--level", "error", "--json"]))
       const entries = yield* entriesIn(output)
-      expect(Array.map(entries, (entry) => entry.message)).toEqual(Array.makeBy(1200, (index) => `entry ${count - 2400 + index * 2 + 1}`))
-    })
+      expect(Array.map(entries, (entry) => entry.message)).toEqual(
+        Array.makeBy(1200, (index) => `entry ${count - 2400 + index * 2 + 1}`),
+      )
+    }),
   ))
 
 test("logs show --follow leaves an entry still being written until it is complete", () =>
@@ -217,9 +225,13 @@ test("logs show --follow leaves an entry still being written until it is complet
       yield* fs.makeDirectory(options.directory, { recursive: true })
       const entry = yield* logLine({ level: "INFO", message: String.repeat(100_000)("x") })
       yield* fs.writeFileString(path(options), String.takeLeft(entry, 80_000))
-      const output = yield* followWhileAppending(options, ["show", "--follow", "--json"], `${String.slice(80_000)(entry)}\n`)
+      const output = yield* followWhileAppending(
+        options,
+        ["show", "--follow", "--json"],
+        `${String.slice(80_000)(entry)}\n`,
+      )
       expect(output).toBe(entry)
-    })
+    }),
   ))
 
 test("withLogger flushes failures and preserves the original cause", () =>
@@ -227,7 +239,9 @@ test("withLogger flushes failures and preserves the original cause", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
       const options = yield* temporaryOptions
-      const exit = yield* withLogger(Effect.fail(new CliFailure({ message: "cli-failure-check" })), options).pipe(Effect.exit)
+      const exit = yield* withLogger(Effect.fail(new CliFailure({ message: "cli-failure-check" })), options).pipe(
+        Effect.exit,
+      )
       expect(Exit.isFailure(exit)).toBe(true)
       const text = yield* fs.readFileString(path(options))
       const lines = String.split(String.trim(text), "\n")
@@ -235,5 +249,5 @@ test("withLogger flushes failures and preserves the original cause", () =>
       const [entry] = yield* entriesIn(text)
       expect(entry?.level).toBe("ERROR")
       expect(lines[0]).toContain("cli-failure-check")
-    })
+    }),
   ))

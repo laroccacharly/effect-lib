@@ -54,7 +54,10 @@ test("table constraints, keys and repeated IF NOT EXISTS shape the schema as SQL
     ]
   >
   assertType<
-    Equal<Keys, { a: { code: Column<string, false, false>; slug: Column<string, true, true>; email: Column<string, true, true> } }>
+    Equal<
+      Keys,
+      { a: { code: Column<string, false, false>; slug: Column<string, true, true>; email: Column<string, true, true> } }
+    >
   >()
 })
 
@@ -63,7 +66,12 @@ test("rows and parameters are typed from the query", () => {
   assertType<Equal<Parameters<typeof selectOpen>, [params: { done: number; from: number; limit: number }]>>()
   assertType<Equal<Parameters<typeof insertNote>, [params: { title: string; body: string | null }]>>()
   assertType<Equal<Parameters<typeof finishNote>, [params: { body: string | null; id: number }]>>()
-  assertType<Equal<RowOf<typeof finishNote>, { id: number; title: string; body: string | null; done: number; created_at: number }>>()
+  assertType<
+    Equal<
+      RowOf<typeof finishNote>,
+      { id: number; title: string; body: string | null; done: number; created_at: number }
+    >
+  >()
   assertType<Equal<RowOf<typeof deleteNote>, never>>()
   assertType<Equal<Parameters<typeof countNotes>, []>>()
 })
@@ -114,7 +122,9 @@ test("migrations apply once and statements run with their parameters", () =>
       yield* insertNote({ title: "eggs", body: "a dozen" })
       const finished = yield* finishNote({ id: first?.id ?? 0, body: "oat" })
       yield* deleteNote({ id: 2 })
-      const [quoted] = yield* sql(`INSERT INTO notes (title, body) VALUES ('time:zone', :body) RETURNING id, title;`)({ body: null })
+      const [quoted] = yield* sql(`INSERT INTO notes (title, body) VALUES ('time:zone', :body) RETURNING id, title;`)({
+        body: null,
+      })
       yield* deleteNote({ id: quoted?.id ?? 0 })
       const open = yield* selectOpen({ done: 1, from: 0, limit: 10 })
       const count = yield* countNotes()
@@ -125,7 +135,7 @@ test("migrations apply once and statements run with their parameters", () =>
         open: [{ id: 1, name: "milk" }],
         count: [{ total: 1 }],
       })
-    })
+    }),
   ))
 
 test("an applied migration that was edited is refused", () =>
@@ -134,5 +144,5 @@ test("an applied migration that was edited is refused", () =>
       yield* migrate([`CREATE TABLE a (id INTEGER PRIMARY KEY)`])
       const error = yield* migrate([`CREATE TABLE a (id INTEGER PRIMARY KEY, name TEXT)`]).pipe(Effect.flip)
       expect(error.reason).toBe("edited")
-    })
+    }),
   ))

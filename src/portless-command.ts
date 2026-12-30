@@ -32,11 +32,19 @@ const formatUptime = (elapsedMs: number): string => {
   return `${days}d ${Math.floor((totalSeconds % SECONDS_PER_DAY) / SECONDS_PER_HOUR)}h`
 }
 
-const columnWidths = (headers: ReadonlyArray<string>, rows: ReadonlyArray<ReadonlyArray<string>>): ReadonlyArray<number> =>
+const columnWidths = (
+  headers: ReadonlyArray<string>,
+  rows: ReadonlyArray<ReadonlyArray<string>>,
+): ReadonlyArray<number> =>
   Array.map(headers, (header, index) => Math.max(header.length, ...Array.map(rows, (row) => (row[index] ?? "").length)))
 
 // The last column is not padded, so lines carry no trailing spaces.
-const formatCell = (cell: string, index: number, cells: ReadonlyArray<string>, widths: ReadonlyArray<number>): string => {
+const formatCell = (
+  cell: string,
+  index: number,
+  cells: ReadonlyArray<string>,
+  widths: ReadonlyArray<number>,
+): string => {
   if (index === cells.length - 1) {
     return cell
   }
@@ -46,7 +54,7 @@ const formatCell = (cell: string, index: number, cells: ReadonlyArray<string>, w
 const formatRow = (cells: ReadonlyArray<string>, widths: ReadonlyArray<number>): string =>
   Array.join(
     Array.map(cells, (cell, index) => formatCell(cell, index, cells, widths)),
-    "  "
+    "  ",
   )
 
 const formatTable = (headers: ReadonlyArray<string>, rows: ReadonlyArray<ReadonlyArray<string>>): string => {
@@ -58,7 +66,12 @@ const formatServices = (entries: ReadonlyArray<ServiceEntry>, now: number): stri
   if (entries.length === 0) {
     return "No live portless services"
   }
-  const rows = Array.map(entries, (entry) => [entry.name, entry.url, globalThis.String(entry.pid), formatUptime(now - entry.startedAt)])
+  const rows = Array.map(entries, (entry) => [
+    entry.name,
+    entry.url,
+    globalThis.String(entry.pid),
+    formatUptime(now - entry.startedAt),
+  ])
   return formatTable(["NAME", "URL", "PID", "UPTIME"], rows)
 }
 
@@ -88,7 +101,7 @@ const runLs = Effect.fn("portless.ls")(function* (json: boolean): Effect.fn.Retu
 const runEvents = Effect.fn("portless.events")(function* (
   name: Option.Option<string>,
   limit: number,
-  json: boolean
+  json: boolean,
 ): Effect.fn.Return<void, RegistryError, Registry> {
   const registry = yield* Registry
   const entries = yield* registry.events({ name: Option.getOrUndefined(name), limit })
@@ -104,15 +117,23 @@ const jsonFlag = Flag.Boolean("json").pipe(Flag.withDefault(false), Flag.withDes
 export const portlessCommand = Command.make("portless").pipe(
   Command.withDescription("Inspect live local servers and lifecycle events in the portless registry"),
   Command.withSubcommands([
-    Command.make("ls", { json: jsonFlag }, ({ json }) => runLs(json)).pipe(Command.withDescription("List live registered services with URL, PID, and uptime")),
+    Command.make("ls", { json: jsonFlag }, ({ json }) => runLs(json)).pipe(
+      Command.withDescription("List live registered services with URL, PID, and uptime"),
+    ),
     Command.make(
       "events",
       {
-        name: Argument.String("name").pipe(Argument.optional, Argument.withDescription("Optional service name to filter by")),
-        limit: Flag.Int("limit").pipe(Flag.withDefault(DEFAULT_EVENTS_LIMIT), Flag.withDescription("Maximum number of events to return")),
+        name: Argument.String("name").pipe(
+          Argument.optional,
+          Argument.withDescription("Optional service name to filter by"),
+        ),
+        limit: Flag.Int("limit").pipe(
+          Flag.withDefault(DEFAULT_EVENTS_LIMIT),
+          Flag.withDescription("Maximum number of events to return"),
+        ),
         json: jsonFlag,
       },
-      ({ name, limit, json }) => runEvents(name, limit, json)
+      ({ name, limit, json }) => runEvents(name, limit, json),
     ).pipe(Command.withDescription("Show recent lifecycle and custom events")),
-  ])
+  ]),
 )

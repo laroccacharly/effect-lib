@@ -14,8 +14,8 @@ const hasKey =
     ApiKey.lookup.pipe(
       Effect.map(Option.isSome),
       Effect.orElseSucceed(() => false),
-      Effect.provide(keyring)
-    )
+      Effect.provide(keyring),
+    ),
   ))
 
 const run = <A, E>(effect: Effect.Effect<A, E, OpenAIImage>) =>
@@ -30,8 +30,8 @@ test.skipIf(!hasKey)(
   () =>
     run(
       OpenAIImage.use((images) => images.generate("A plain red circle on a white background", cheap)).pipe(
-        Effect.map((generated) => expect([...generated.subarray(0, 4)]).toEqual(PNG))
-      )
+        Effect.map((generated) => expect([...generated.subarray(0, 4)]).toEqual(PNG)),
+      ),
     ),
-  300_000
+  300_000,
 )

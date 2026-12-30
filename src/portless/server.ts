@@ -21,7 +21,8 @@ export interface ServerOptions {
   readonly idleTimeout?: number
 }
 
-const bunServer = (server: ServerOptions, port: number) => BunHttpServer.layer({ ...server, hostname: LOCAL_HOST, port })
+const bunServer = (server: ServerOptions, port: number) =>
+  BunHttpServer.layer({ ...server, hostname: LOCAL_HOST, port })
 
 // The port `name` used last, so its URL survives a restart; a port the OS picks on its first start, or when another
 // process took the old one meanwhile (Bun.serve dies on a taken port, so any failure to bind it falls back).
@@ -35,7 +36,7 @@ const stableHttpServer = (name: string, server: ServerOptions) =>
         onNone: () => bunServer(server, ANY_PORT),
         onSome: (port) => bunServer(server, port).pipe(Layer.catchCause(() => bunServer(server, ANY_PORT))),
       })
-    })
+    }),
   )
 
 // An HttpServer on 127.0.0.1 at `name`'s stable port, and its URL.
@@ -48,7 +49,7 @@ const localServerLayer = (name: string, server: ServerOptions) =>
         address: server.address,
         url: HttpServer.formatAddress(server.address),
       })
-    })
+    }),
   ).pipe(Layer.provideMerge(stableHttpServer(name, server)))
 
 // Registers the running LocalServer as `name` for the layer's lifetime.
@@ -58,7 +59,7 @@ const register = (name: string): Layer.Layer<never, RegistryError | UrlFileError
       const server = yield* LocalServer
       const registry = yield* Registry
       yield* registry.register(name, server.url)
-    }).pipe(Effect.withSpan("portless.register"))
+    }).pipe(Effect.withSpan("portless.register")),
   )
 
 export interface ServeAppOptions {
@@ -71,8 +72,12 @@ export interface ServeAppOptions {
 // It binds the port `name` used last, so a browser tab or bookmark on its URL keeps working across restarts.
 // The URL file appears once the routes answer and goes before the server drains, so a client never finds a dead or
 // half-mounted server. Provides LocalServer and HttpServer; the app provides the Registry.
-export const serveApp = <A, E, R>(name: string, app: Layer.Layer<A, E, R>, { server = {}, ...serveOptions }: ServeAppOptions = {}) =>
+export const serveApp = <A, E, R>(
+  name: string,
+  app: Layer.Layer<A, E, R>,
+  { server = {}, ...serveOptions }: ServeAppOptions = {},
+) =>
   register(name).pipe(
     Layer.provide(HttpRouter.serve(app, { ...serveOptions, middleware: loopbackMiddleware })),
-    Layer.provideMerge(localServerLayer(name, server))
+    Layer.provideMerge(localServerLayer(name, server)),
   )

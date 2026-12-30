@@ -6,10 +6,16 @@ import { DeployError } from "./process.ts"
  * alchemy as DEPLOY_VERSION, and what the Worker's /health must answer after `deploy`. Apps compare against it where
  * DEPLOY_VERSION is unset, such as under `alchemy dev` or in live tests.
  */
-export const commitVersion = Effect.fn("deploy.commitVersion")(function* (directory: string = process.cwd()): Effect.fn.Return<string, DeployError> {
-  const described = yield* Effect.sync(() => Bun.spawnSync(["git", "describe", "--always", "--dirty"], { cwd: directory }))
+export const commitVersion = Effect.fn("deploy.commitVersion")(function* (
+  directory: string = process.cwd(),
+): Effect.fn.Return<string, DeployError> {
+  const described = yield* Effect.sync(() =>
+    Bun.spawnSync(["git", "describe", "--always", "--dirty"], { cwd: directory }),
+  )
   if (described.exitCode !== 0) {
-    return yield* new DeployError({ message: `git describe failed in ${directory}: ${String.trim(described.stderr.toString())}` })
+    return yield* new DeployError({
+      message: `git describe failed in ${directory}: ${String.trim(described.stderr.toString())}`,
+    })
   }
   return String.trim(described.stdout.toString())
 })
@@ -21,5 +27,8 @@ export const commitVersion = Effect.fn("deploy.commitVersion")(function* (direct
  */
 export const workerVersion = Effect.fnUntraced(function* workerVersion(directory: string) {
   const deployed = yield* Config.option(Config.String("DEPLOY_VERSION"))
-  return yield* Option.match(deployed, { onNone: () => commitVersion(directory).pipe(Effect.orDie), onSome: Effect.succeed })
+  return yield* Option.match(deployed, {
+    onNone: () => commitVersion(directory).pipe(Effect.orDie),
+    onSome: Effect.succeed,
+  })
 })

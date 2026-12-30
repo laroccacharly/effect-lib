@@ -14,15 +14,25 @@ const halfBlock = (upper: boolean, lower: boolean): string => " ▄▀█"[Numbe
 const render = (modules: ReadonlyArray<ReadonlyArray<boolean>>): string => {
   const size = modules.length + 2 * quietZone
   const isDark = (x: number, y: number) => modules[y - quietZone]?.[x - quietZone] === true
-  const rows = Array.makeBy(Math.ceil(size / 2), (row) => Array.join(Array.makeBy(size, (x) => halfBlock(isDark(x, 2 * row), isDark(x, 2 * row + 1))), ""))
-  return Array.join(Array.map(rows, (row) => `${blackOnWhite}${row}\x1b[0m`), "\n")
+  const rows = Array.makeBy(Math.ceil(size / 2), (row) =>
+    Array.join(
+      Array.makeBy(size, (x) => halfBlock(isDark(x, 2 * row), isDark(x, 2 * row + 1))),
+      "",
+    ),
+  )
+  return Array.join(
+    Array.map(rows, (row) => `${blackOnWhite}${row}\x1b[0m`),
+    "\n",
+  )
 }
 
 // `text` as a QR code drawn with block characters, to scan the URL from a phone.
 export const terminalQrCode = (text: string): Effect.Effect<string, TailscaleError> => {
   const bytes = new TextEncoder().encode(text)
   if (bytes.length > maxQrBytes) {
-    return Effect.fail(new TailscaleError({ message: `could not draw a QR code for ${text}: longer than ${maxQrBytes} bytes` }))
+    return Effect.fail(
+      new TailscaleError({ message: `could not draw a QR code for ${text}: longer than ${maxQrBytes} bytes` }),
+    )
   }
   return Effect.succeed(render(qrMatrix(bytes)))
 }

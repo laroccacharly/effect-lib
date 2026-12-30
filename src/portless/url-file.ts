@@ -7,7 +7,7 @@ import { parentDirectory } from "./paths.ts"
 const inodeOf = (fs: FileSystem.FileSystem, path: string) =>
   fs.stat(path).pipe(
     Effect.map((info) => info.ino),
-    Effect.orElseSucceed(() => Option.none<bigint>())
+    Effect.orElseSucceed(() => Option.none<bigint>()),
   )
 
 // Directories it creates are the user's alone.
@@ -23,7 +23,7 @@ const ensureDirectory = Effect.fnUntraced(function* (fs: FileSystem.FileSystem, 
 // Temp file and rename, so a watcher never reads a half-written URL; returns the inode for the cleanup check.
 export const writeUrlFile = Effect.fn("portless.writeUrlFile")(function* (
   path: string,
-  url: string
+  url: string,
 ): Effect.fn.Return<Option.Option<bigint>, UrlFileError, FileSystem.FileSystem> {
   const fs = yield* FileSystem.FileSystem
   const temporary = `${path}.${process.pid}.tmp`
@@ -37,14 +37,14 @@ export const writeUrlFile = Effect.fn("portless.writeUrlFile")(function* (
     return inode
   }).pipe(
     Effect.tapError(() => fs.remove(temporary, { force: true }).pipe(Effect.ignore)),
-    Effect.mapError(failed)
+    Effect.mapError(failed),
   )
 })
 
 // Removes the file only while it is still the one with `inode`, so a replacement's file survives.
 export const removeUrlFileIfSameInode = Effect.fn("portless.removeUrlFileIfSameInode")(function* (
   path: string,
-  inode: Option.Option<bigint>
+  inode: Option.Option<bigint>,
 ): Effect.fn.Return<void, never, FileSystem.FileSystem> {
   const fs = yield* FileSystem.FileSystem
   const current = yield* inodeOf(fs, path)

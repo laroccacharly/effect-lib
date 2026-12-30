@@ -5,8 +5,10 @@ import { Flag, Prompt } from "effect/cli"
 import { CredentialsError } from "./keyring.ts"
 
 export const stdinFlag = Flag.Boolean("stdin").pipe(
-  Flag.withDescription("Read the value from standard input instead of prompting, e.g. piped from another command; one trailing newline is dropped"),
-  Flag.withDefault(false)
+  Flag.withDescription(
+    "Read the value from standard input instead of prompting, e.g. piped from another command; one trailing newline is dropped",
+  ),
+  Flag.withDefault(false),
 )
 
 export interface ReadValueInput {
@@ -21,9 +23,11 @@ const required = (value: string): Effect.Effect<string, string> => {
   return Effect.succeed(value)
 }
 
-const malformedInput = (name: string) => new CredentialsError({ secret: name, reason: "invalid", message: `Standard input for ${name} is not valid UTF-8` })
+const malformedInput = (name: string) =>
+  new CredentialsError({ secret: name, reason: "invalid", message: `Standard input for ${name} is not valid UTF-8` })
 
-const emptyInput = (name: string) => new CredentialsError({ secret: name, reason: "invalid", message: `Standard input gave no value for ${name}` })
+const emptyInput = (name: string) =>
+  new CredentialsError({ secret: name, reason: "invalid", message: `Standard input gave no value for ${name}` })
 
 const withoutTrailingNewline = String.replace(/\r?\n$/u, "")
 
@@ -44,7 +48,14 @@ const concatBytes = (chunks: ReadonlyArray<Uint8Array>) => {
 const readStdin = (name: string) =>
   Stdio.Stdio.pipe(
     Effect.flatMap((stdio) => Stream.runCollect(stdio.stdin)),
-    Effect.mapError((cause) => new CredentialsError({ secret: name, reason: "invalid", message: `Could not read standard input for ${name}: ${cause.message}` }))
+    Effect.mapError(
+      (cause) =>
+        new CredentialsError({
+          secret: name,
+          reason: "invalid",
+          message: `Could not read standard input for ${name}: ${cause.message}`,
+        }),
+    ),
   )
 
 // Strict, and keeping a byte order mark, so a value is stored exactly as piped or not at all.
@@ -60,14 +71,16 @@ const fromStdin = (name: string): Effect.Effect<string, CredentialsError, Stdio.
     Effect.map(withoutTrailingNewline),
     Effect.filterOrFail(
       (value) => String.trim(value) !== "",
-      () => emptyInput(name)
-    )
+      () => emptyInput(name),
+    ),
   )
 
 const fromPrompt = (name: string): Effect.Effect<string, Terminal.QuitError, Prompt.Environment> =>
   Prompt.run(Prompt.Password({ message: name, validate: required })).pipe(Effect.map(Redacted.value))
 
-export const readValue = (input: ReadValueInput): Effect.Effect<string, CredentialsError | Terminal.QuitError, Prompt.Environment | Stdio.Stdio> => {
+export const readValue = (
+  input: ReadValueInput,
+): Effect.Effect<string, CredentialsError | Terminal.QuitError, Prompt.Environment | Stdio.Stdio> => {
   if (input.stdin === true) {
     return fromStdin(input.name)
   }

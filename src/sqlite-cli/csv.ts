@@ -16,7 +16,7 @@ const cellText = (cell: SqlValue): string => {
 // The client returns no column names for an empty result, so its file is empty, without a header.
 export const writeCsv = Effect.fn("sqliteCli.writeCsv")(function* (
   file: string,
-  rows: ReadonlyArray<Row>
+  rows: ReadonlyArray<Row>,
 ): Effect.fn.Return<void, PlatformError.PlatformError, FileSystem.FileSystem | Path.Path> {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
@@ -27,6 +27,6 @@ export const writeCsv = Effect.fn("sqliteCli.writeCsv")(function* (
   }
   yield* Stream.fromIterable(Array.map(rows, Record.map(cellText))).pipe(
     Stream.pipeThroughChannel(Csv.encode({ columns: Record.keys(first), headers: true, newline: "\n" })),
-    Stream.run(fs.sink(file))
+    Stream.run(fs.sink(file)),
   )
 })

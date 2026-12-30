@@ -8,7 +8,9 @@ export const isOk = (response: HttpClientResponse.HttpClientResponse) => respons
 
 // The `{ "error": { "message" } }` OpenAI and OpenRouter send; the start of the body otherwise.
 export const errorMessage = (body: string) =>
-  Schema.decodeOption(ErrorBody)(body).pipe(Option.match({ onNone: () => String.takeLeft(body, 500), onSome: ({ error }) => error.message }))
+  Schema.decodeOption(ErrorBody)(body).pipe(
+    Option.match({ onNone: () => String.takeLeft(body, 500), onSome: ({ error }) => error.message }),
+  )
 
 /**
  * An HttpClient sending to `origin`, and `resolve`, which reads a secret from the keyring captured here. Read it on every
@@ -17,6 +19,7 @@ export const errorMessage = (body: string) =>
 export const apiClient = Effect.fnUntraced(function* apiClient(origin: string) {
   const keyring = yield* Keyring
   const http = (yield* HttpClient.HttpClient).pipe(HttpClient.mapRequest(HttpClientRequest.prependUrl(origin)))
-  const resolve = <A>(secret: { readonly resolve: Effect.Effect<A, CredentialsError, Keyring> }) => secret.resolve.pipe(Effect.provideService(Keyring, keyring))
+  const resolve = <A>(secret: { readonly resolve: Effect.Effect<A, CredentialsError, Keyring> }) =>
+    secret.resolve.pipe(Effect.provideService(Keyring, keyring))
   return { http, resolve }
 })

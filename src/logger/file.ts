@@ -27,5 +27,5 @@ export const layer = (options: FileLogOptions) =>
         return yield* Logger.toFile(Logger.formatJson, file, { mode: 0o600, batchWindow: options.batchWindow })
       }),
     ],
-    { mergeWithExisting: options.console ?? true }
+    { mergeWithExisting: options.console ?? true },
   )

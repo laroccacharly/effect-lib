@@ -68,7 +68,12 @@ type LoginAction =
   | { readonly _tag: "Skip" }
   | { readonly _tag: "Missing" }
 
-const loginAction = (entry: SecretEntry, found: Option.Option<Found>, options: LoginOptions, interactive: boolean): LoginAction => {
+const loginAction = (
+  entry: SecretEntry,
+  found: Option.Option<Found>,
+  options: LoginOptions,
+  interactive: boolean,
+): LoginAction => {
   if (Option.isSome(found) && found.value.source === "env") {
     return { _tag: "StoreFromEnv", text: Redacted.value(found.value.text) }
   }
@@ -87,13 +92,14 @@ const loginAction = (entry: SecretEntry, found: Option.Option<Found>, options: L
 const runLoginAction = (entry: SecretEntry, action: LoginAction) =>
   Match.value(action).pipe(
     Match.tagsExhaustive({
-      StoreFromEnv: ({ text }) => entry.save(text).pipe(Effect.andThen(Console.log(`Stored ${entry.name} from the environment`))),
+      StoreFromEnv: ({ text }) =>
+        entry.save(text).pipe(Effect.andThen(Console.log(`Stored ${entry.name} from the environment`))),
       Keep: () => Console.log(`${entry.name} is already stored`),
       Locked: () => Console.log(`${entry.name} is already stored, in the locked vault`),
       Prompt: ({ stored }) => promptAndSave(entry, stored),
       Skip: () => Effect.void,
       Missing: () => Effect.void,
-    })
+    }),
   )
 
 // A secret the locked vault holds is stored: login keeps it, as the vault refuses writes to it anyway.
@@ -102,11 +108,15 @@ const lookupAction = (entry: SecretEntry, options: LoginOptions, interactive: bo
     Effect.map((found): LoginAction => loginAction(entry, found, options, interactive)),
     Effect.catchIf(
       (error) => error.reason === "locked",
-      (): Effect.Effect<LoginAction> => Effect.succeed({ _tag: "Locked" })
-    )
+      (): Effect.Effect<LoginAction> => Effect.succeed({ _tag: "Locked" }),
+    ),
   )
 
-const loginEntry = Effect.fnUntraced(function* loginEntry(entry: SecretEntry, options: LoginOptions, interactive: boolean) {
+const loginEntry = Effect.fnUntraced(function* loginEntry(
+  entry: SecretEntry,
+  options: LoginOptions,
+  interactive: boolean,
+) {
   const action = yield* lookupAction(entry, options, interactive)
   yield* runLoginAction(entry, action)
   return action
@@ -116,12 +126,17 @@ const loginEntry = Effect.fnUntraced(function* loginEntry(entry: SecretEntry, op
 // Without a terminal it behaves as `fromEnv`.
 export const login = Effect.fn("credentials.login")(function* login(
   secrets: ReadonlyArray<SecretEntry>,
-  options: LoginOptions = {}
+  options: LoginOptions = {},
 ): Effect.fn.Return<void, CredentialsError | Terminal.QuitError, Prompt.Environment | Keyring> {
   const interactive = options.fromEnv !== true && process.stdin.isTTY
   const actions = yield* Effect.forEach(secrets, (entry) => loginEntry(entry, options, interactive), { concurrency: 1 })
-  const missingEntries = Array.filter(Array.zip(secrets, actions), ([, action]) => Predicate.isTagged(action, "Missing"))
-  const missing = Array.join(Array.map(missingEntries, ([entry]) => entry.name), ", ")
+  const missingEntries = Array.filter(Array.zip(secrets, actions), ([, action]) =>
+    Predicate.isTagged(action, "Missing"),
+  )
+  const missing = Array.join(
+    Array.map(missingEntries, ([entry]) => entry.name),
+    ", ",
+  )
   if (missing !== "") {
     return yield* new CredentialsError({
       secret: missing,
@@ -133,7 +148,7 @@ export const login = Effect.fn("credentials.login")(function* login(
 
 // Removes each secret from the keyring. Other apps that declare the same names lose them too.
 export const logout = Effect.fn("credentials.logout")(function* logout(
-  secrets: ReadonlyArray<SecretEntry>
+  secrets: ReadonlyArray<SecretEntry>,
 ): Effect.fn.Return<void, CredentialsError, Keyring> {
   for (const entry of secrets) {
     if (yield* entry.remove) {
@@ -152,7 +167,7 @@ export interface SetOptions {
 // Stores a secret under `name` in the keyring, prompting without echoing it, or reading from stdin.
 export const set = Effect.fn("credentials.set")(function* set(
   name: string,
-  options: SetOptions = {}
+  options: SetOptions = {},
 ): Effect.fn.Return<void, CredentialsError | Terminal.QuitError, Keyring | Prompt.Environment | Stdio.Stdio> {
   const value = yield* readValue({ name, stdin: options.stdin })
   const keyring = yield* Keyring
@@ -162,7 +177,7 @@ export const set = Effect.fn("credentials.set")(function* set(
 
 // Removes `name` from the keyring, reporting whether it was there.
 export const remove = Effect.fn("credentials.remove")(function* remove(
-  name: string
+  name: string,
 ): Effect.fn.Return<void, CredentialsError, Keyring> {
   const keyring = yield* Keyring
   if (!(yield* keyring.remove(name))) {
@@ -177,17 +192,22 @@ export interface GenerateOptions {
 }
 
 // 32 random bytes, base64url: 43 characters, safe in a header, a URL or an environment variable.
-const randomKey = () => crypto.getRandomValues(new Uint8Array(32)).toBase64({ alphabet: "base64url", omitPadding: true })
+const randomKey = () =>
+  crypto.getRandomValues(new Uint8Array(32)).toBase64({ alphabet: "base64url", omitPadding: true })
 
 // Stores a new random key under `name` in the keyring. Refuses to replace a stored one unless `overwrite`.
 export const generate = Effect.fn("credentials.generate")(function* generate(
   name: string,
-  options: GenerateOptions = {}
+  options: GenerateOptions = {},
 ): Effect.fn.Return<void, CredentialsError, Keyring> {
   const keyring = yield* Keyring
   const stored = yield* keyring.get(name)
   if (Option.isSome(stored) && options.overwrite !== true) {
-    return yield* new CredentialsError({ secret: name, reason: "exists", message: `${name} is already in the keyring; pass --yes to replace it` })
+    return yield* new CredentialsError({
+      secret: name,
+      reason: "exists",
+      message: `${name} is already in the keyring; pass --yes to replace it`,
+    })
   }
   yield* keyring.set(name, randomKey())
   if (Option.isSome(stored)) {
@@ -198,7 +218,7 @@ export const generate = Effect.fn("credentials.generate")(function* generate(
 
 // Says whether the keyring has an entry `name`, never its value; fails with "missing" when it hasn't. The environment isn't read.
 export const exists = Effect.fn("credentials.exists")(function* exists(
-  name: string
+  name: string,
 ): Effect.fn.Return<void, CredentialsError, Keyring> {
   const keyring = yield* Keyring
   const stored = yield* keyring.get(name)
@@ -227,7 +247,7 @@ const unset = (entry: SecretEntry) => {
 
 // Prints where each secret comes from, with a masked preview; a keyring failure is printed, not raised.
 export const status = Effect.fn("credentials.status")(function* status(
-  secrets: ReadonlyArray<SecretEntry>
+  secrets: ReadonlyArray<SecretEntry>,
 ): Effect.fn.Return<void, never, Keyring> {
   const width = Array.reduce(secrets, 0, (max, entry) => Math.max(max, entry.name.length))
   for (const entry of secrets) {
@@ -236,9 +256,9 @@ export const status = Effect.fn("credentials.status")(function* status(
         Option.match({
           onNone: () => unset(entry),
           onSome: ({ source, text }) => `${String.padEnd(7)(source)} ${preview(entry, Redacted.value(text))}`,
-        })
+        }),
       ),
-      Effect.catch((error) => Effect.succeed(`error   ${error.message}`))
+      Effect.catch((error) => Effect.succeed(`error   ${error.message}`)),
     )
     yield* Console.log(`${String.padEnd(width)(entry.name)}  ${line}`)
   }
@@ -248,25 +268,36 @@ const loginCommand = (secrets: ReadonlyArray<SecretEntry>, description: string) 
   Command.make(
     "login",
     {
-      fromEnv: Flag.Boolean("from-env").pipe(Flag.withDefault(false), Flag.withDescription("Never prompt; store only what the environment has")),
-      force: Flag.Boolean("force").pipe(Flag.withDefault(false), Flag.withDescription("Prompt again for secrets that are already stored; empty keeps them")),
+      fromEnv: Flag.Boolean("from-env").pipe(
+        Flag.withDefault(false),
+        Flag.withDescription("Never prompt; store only what the environment has"),
+      ),
+      force: Flag.Boolean("force").pipe(
+        Flag.withDefault(false),
+        Flag.withDescription("Prompt again for secrets that are already stored; empty keeps them"),
+      ),
     },
-    (options) => login(secrets, options)
+    (options) => login(secrets, options),
   ).pipe(Command.withDescription(description))
 
 // `auth login | logout | status` for these secrets, plus a top-level `login` shortcut for `auth login`.
 // Spread both into the root command: `Command.withSubcommands([...commands(secrets), ...])`.
 export const commands = (secrets: ReadonlyArray<SecretEntry>) => {
-  const names = Array.join(Array.map(secrets, (entry) => entry.name), ", ")
+  const names = Array.join(
+    Array.map(secrets, (entry) => entry.name),
+    ", ",
+  )
   const auth = Command.make("auth").pipe(
     Command.withDescription(`Manage ${names}: environment first, then the OS keyring`),
     Command.withSubcommands([
       loginCommand(secrets, `Store ${names} in the OS keyring, from the environment or prompts`),
       Command.make("logout", {}, () => logout(secrets)).pipe(
-        Command.withDescription(`Remove ${names} from the OS keyring; other apps using these names lose them too`)
+        Command.withDescription(`Remove ${names} from the OS keyring; other apps using these names lose them too`),
       ),
-      Command.make("status", {}, () => status(secrets)).pipe(Command.withDescription(`Show where ${names} come from: environment, keyring or missing`)),
-    ])
+      Command.make("status", {}, () => status(secrets)).pipe(
+        Command.withDescription(`Show where ${names} come from: environment, keyring or missing`),
+      ),
+    ]),
   )
   return [auth, loginCommand(secrets, "Shortcut for `auth login`")] as const
 }

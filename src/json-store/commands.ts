@@ -5,9 +5,11 @@ import { JsonStoreError, type JsonStore } from "./store.ts"
 const parseJsonOrNone = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json))
 
 // `180` is the number 180 and `"180"` the string, while text that is not JSON, like `fast`, is the string itself.
-const candidateValues = (text: string): ReadonlyArray<Schema.Json> => Option.match(parseJsonOrNone(text), { onNone: () => [text], onSome: (parsed) => [parsed, text] })
+const candidateValues = (text: string): ReadonlyArray<Schema.Json> =>
+  Option.match(parseJsonOrNone(text), { onNone: () => [text], onSome: (parsed) => [parsed, text] })
 
-const invalid = (path: string, message: string) => new JsonStoreError({ path, reason: "decode", message: `${path}: ${message}` })
+const invalid = (path: string, message: string) =>
+  new JsonStoreError({ path, reason: "decode", message: `${path}: ${message}` })
 
 const encodeStored = <A, I>(store: JsonStore<A>, schema: Schema.Codec<A, I>, value: A) =>
   Schema.encodeEffect(schema)(value).pipe(Effect.mapError((error) => invalid(store.path, error.message)))
@@ -19,16 +21,20 @@ const loadEncodedObject = Effect.fnUntraced(function* <A, I>(store: JsonStore<A>
     return {}
   }
   const encoded = yield* encodeStored(store, schema, current.value)
-  return yield* Schema.decodeUnknownEffect(Schema.JsonObject)(encoded).pipe(Effect.mapError(() => invalid(store.path, "config commands need the stored value to be an object")))
+  return yield* Schema.decodeUnknownEffect(Schema.JsonObject)(encoded).pipe(
+    Effect.mapError(() => invalid(store.path, "config commands need the stored value to be an object")),
+  )
 })
 
-const decodeWithoutExtraKeys = <A, I>(schema: Schema.Codec<A, I>, object: Schema.JsonObject) => Schema.decodeUnknownEffect(schema)(object, { onExcessProperty: "error" })
+const decodeWithoutExtraKeys = <A, I>(schema: Schema.Codec<A, I>, object: Schema.JsonObject) =>
+  Schema.decodeUnknownEffect(schema)(object, { onExcessProperty: "error" })
 
 // A key path: `interval` is a top-level key, `sources.mic.node` the key `node` of the object at `sources.mic`.
 const pathOf = (key: string) => String.split(key, ".")
 
 // The object with `key` set to `value`, built from entries: JsonObject's type reads as a class instance to the spread lint.
-const withKey = (object: Schema.JsonObject, key: string, value: Schema.Json): Schema.JsonObject => Record.set<string, Schema.Json, string, Schema.Json>(object, key, value)
+const withKey = (object: Schema.JsonObject, key: string, value: Schema.Json): Schema.JsonObject =>
+  Record.set<string, Schema.Json, string, Schema.Json>(object, key, value)
 
 const isObject = Schema.is(Schema.JsonObject)
 
@@ -54,7 +60,12 @@ const valueAt = (object: Schema.JsonObject, path: ReadonlyArray<string>): Option
 }
 
 // The object with the value at a key path replaced, creating the objects on the way; fails at a part of the path that holds something other than an object.
-const withValueAt = (object: Schema.JsonObject, path: ReadonlyArray<string>, value: Schema.Json, at = ""): Result.Result<Schema.JsonObject, string> => {
+const withValueAt = (
+  object: Schema.JsonObject,
+  path: ReadonlyArray<string>,
+  value: Schema.Json,
+  at = "",
+): Result.Result<Schema.JsonObject, string> => {
   const [head = "", ...rest] = path
   if (rest.length === 0) {
     return Result.succeed(withKey(object, head, value))
@@ -94,7 +105,7 @@ const formatValue = (value: Schema.Json) => {
 // Prints the stored value as it is saved, or says the file does not exist yet.
 export const list = Effect.fn("jsonStore.list")(function* list<A, I>(
   store: JsonStore<A>,
-  schema: Schema.Codec<A, I>
+  schema: Schema.Codec<A, I>,
 ): Effect.fn.Return<void, JsonStoreError, FileSystem.FileSystem> {
   const value = yield* store.load
   if (Option.isNone(value)) {
@@ -102,7 +113,7 @@ export const list = Effect.fn("jsonStore.list")(function* list<A, I>(
   }
   const encoded = yield* encodeStored(store, schema, value.value)
   const text = yield* Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.Unknown, { space: 2 }))(encoded).pipe(
-    Effect.mapError((error) => invalid(store.path, error.message))
+    Effect.mapError((error) => invalid(store.path, error.message)),
   )
   yield* Console.log(text)
 })
@@ -111,12 +122,16 @@ export const list = Effect.fn("jsonStore.list")(function* list<A, I>(
 export const get = Effect.fn("jsonStore.get")(function* get<A, I>(
   store: JsonStore<A>,
   schema: Schema.Codec<A, I>,
-  key: string
+  key: string,
 ): Effect.fn.Return<void, JsonStoreError, FileSystem.FileSystem> {
   const encoded = yield* loadEncodedObject(store, schema)
   const value = valueAt(encoded, pathOf(key))
   if (Option.isNone(value)) {
-    return yield* new JsonStoreError({ path: store.path, reason: "missing", message: `${store.path}: ${key} is not set` })
+    return yield* new JsonStoreError({
+      path: store.path,
+      reason: "missing",
+      message: `${store.path}: ${key} is not set`,
+    })
   }
   yield* Console.log(formatValue(value.value))
 })
@@ -127,15 +142,19 @@ export const set = Effect.fn("jsonStore.set")(function* set<A, I>(
   store: JsonStore<A>,
   schema: Schema.Codec<A, I>,
   key: string,
-  text: string
+  text: string,
 ): Effect.fn.Return<void, JsonStoreError, FileSystem.FileSystem> {
   const encoded = yield* loadEncodedObject(store, schema)
   // Whether a part of the path is not an object does not depend on the value.
-  const candidates = yield* Effect.forEach(candidateValues(text), (value) => Effect.fromResult(withValueAt(encoded, pathOf(key), value)), { concurrency: 1 }).pipe(
-    Effect.mapError((message: string) => invalid(store.path, `cannot set ${key}: ${message}`))
-  )
+  const candidates = yield* Effect.forEach(
+    candidateValues(text),
+    (value) => Effect.fromResult(withValueAt(encoded, pathOf(key), value)),
+    { concurrency: 1 },
+  ).pipe(Effect.mapError((message: string) => invalid(store.path, `cannot set ${key}: ${message}`)))
   const attempts = Array.map(candidates, (candidate) => decodeWithoutExtraKeys(schema, candidate))
-  const updated = yield* Effect.firstSuccessOf(attempts).pipe(Effect.mapError((error) => invalid(store.path, `cannot set ${key} to ${text}: ${error.message}`)))
+  const updated = yield* Effect.firstSuccessOf(attempts).pipe(
+    Effect.mapError((error) => invalid(store.path, `cannot set ${key} to ${text}: ${error.message}`)),
+  )
   yield* store.save(updated)
   yield* Console.log(`Set ${key} in ${store.path}`)
 })
@@ -144,32 +163,43 @@ export const set = Effect.fn("jsonStore.set")(function* set<A, I>(
 export const unset = Effect.fn("jsonStore.unset")(function* unset<A, I>(
   store: JsonStore<A>,
   schema: Schema.Codec<A, I>,
-  key: string
+  key: string,
 ): Effect.fn.Return<void, JsonStoreError, FileSystem.FileSystem> {
   const encoded = yield* loadEncodedObject(store, schema)
   const rest = withoutValueAt(encoded, pathOf(key))
   if (Option.isNone(rest)) {
     return yield* Console.log(`${key} is not set in ${store.path}`)
   }
-  const updated = yield* decodeWithoutExtraKeys(schema, rest.value).pipe(Effect.mapError((error) => invalid(store.path, `cannot unset ${key}: ${error.message}`)))
+  const updated = yield* decodeWithoutExtraKeys(schema, rest.value).pipe(
+    Effect.mapError((error) => invalid(store.path, `cannot unset ${key}: ${error.message}`)),
+  )
   yield* store.save(updated)
   yield* Console.log(`Unset ${key} in ${store.path}`)
 })
 
-const keyArgument = Argument.String("key").pipe(Argument.withDescription("Key, or a dotted path to a nested key, like sources.mic.node"))
+const keyArgument = Argument.String("key").pipe(
+  Argument.withDescription("Key, or a dotted path to a nested key, like sources.mic.node"),
+)
 
 // `<name> get | set | unset | list` for this store; add it to the root command's subcommands.
 export const commands = <A, I>(store: JsonStore<A>, schema: Schema.Codec<A, I>, name = "config") =>
   Command.make(name).pipe(
     Command.withDescription(`Read or change ${store.path}`),
     Command.withSubcommands([
-      Command.make("get", { key: keyArgument }, ({ key }) => get(store, schema, key)).pipe(Command.withDescription(`Print one key of ${store.path}`)),
+      Command.make("get", { key: keyArgument }, ({ key }) => get(store, schema, key)).pipe(
+        Command.withDescription(`Print one key of ${store.path}`),
+      ),
       Command.make(
         "set",
-        { key: keyArgument, value: Argument.String("value").pipe(Argument.withDescription("JSON value, or plain text for a string")) },
-        ({ key, value }) => set(store, schema, key, value)
+        {
+          key: keyArgument,
+          value: Argument.String("value").pipe(Argument.withDescription("JSON value, or plain text for a string")),
+        },
+        ({ key, value }) => set(store, schema, key, value),
       ).pipe(Command.withDescription(`Set one key in ${store.path}, checked against its schema`)),
-      Command.make("unset", { key: keyArgument }, ({ key }) => unset(store, schema, key)).pipe(Command.withDescription(`Remove one optional key from ${store.path}`)),
+      Command.make("unset", { key: keyArgument }, ({ key }) => unset(store, schema, key)).pipe(
+        Command.withDescription(`Remove one optional key from ${store.path}`),
+      ),
       Command.make("list", {}, () => list(store, schema)).pipe(Command.withDescription(`Print ${store.path}`)),
-    ])
+    ]),
   )

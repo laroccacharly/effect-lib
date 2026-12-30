@@ -40,7 +40,7 @@ const checkAnswer = Effect.fnUntraced(function* (response: HttpClientResponse.Ht
   }
   const reasons = answer.pipe(
     Option.flatMap(({ errors }) => Option.fromUndefinedOr(errors)),
-    Option.match({ onNone: () => String.takeLeft(text, 500), onSome: (errors) => Array.join(errors, ", ") })
+    Option.match({ onNone: () => String.takeLeft(text, 500), onSome: (errors) => Array.join(errors, ", ") }),
   )
   return yield* new PushError({ message: `Pushover answered ${response.status}: ${reasons}` })
 })
@@ -51,21 +51,26 @@ export interface PushOptions {
 }
 
 export const make = Effect.fn("push.make")(function* (
-  options: PushOptions = {}
+  options: PushOptions = {},
 ): Effect.fn.Return<Push["Service"], never, HttpClient.HttpClient | Keyring> {
   const api = yield* apiClient(options.origin ?? ORIGIN)
 
   const notify = Effect.fn("Push.notify")(function* notify(
     message: string,
-    notifyOptions: NotifyOptions = {}
+    notifyOptions: NotifyOptions = {},
   ): Effect.fn.Return<void, PushError | CredentialsError> {
     const token = yield* api.resolve(AppToken)
     const user = yield* api.resolve(UserKey)
     return yield* HttpClientRequest.post("/1/messages.json").pipe(
-      HttpClientRequest.bodyJsonUnsafe({ token: Redacted.value(token), user: Redacted.value(user), message, ...notifyOptions }),
+      HttpClientRequest.bodyJsonUnsafe({
+        token: Redacted.value(token),
+        user: Redacted.value(user),
+        message,
+        ...notifyOptions,
+      }),
       api.http.execute,
       Effect.mapError((error) => new PushError({ message: `could not reach Pushover: ${error.message}` })),
-      Effect.flatMap(checkAnswer)
+      Effect.flatMap(checkAnswer),
     )
   })
 
@@ -73,4 +78,5 @@ export const make = Effect.fn("push.make")(function* (
 })
 
 // Needs an HttpClient (FetchHttpClient.layer) and the Keyring the credentials are read from.
-export const layer = (options: PushOptions = {}): Layer.Layer<Push, never, HttpClient.HttpClient | Keyring> => Layer.effect(Push, make(options))
+export const layer = (options: PushOptions = {}): Layer.Layer<Push, never, HttpClient.HttpClient | Keyring> =>
+  Layer.effect(Push, make(options))

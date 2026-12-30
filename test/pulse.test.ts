@@ -35,11 +35,18 @@ beforeEach(() => {
   status = 200
 })
 
-const run = <A, E>(effect: Effect.Effect<A, E, PulseClient>, keyring: Record<string, string> = { PULSE_API_KEY: "test-key" }) =>
+const run = <A, E>(
+  effect: Effect.Effect<A, E, PulseClient>,
+  keyring: Record<string, string> = { PULSE_API_KEY: "test-key" },
+) =>
   effect.pipe(
-    Effect.provide(layer({ origin: server.url.origin }).pipe(Layer.provide([FetchHttpClient.layer, keyringLayer(memoryKeyring(keyring))]))),
+    Effect.provide(
+      layer({ origin: server.url.origin }).pipe(
+        Layer.provide([FetchHttpClient.layer, keyringLayer(memoryKeyring(keyring))]),
+      ),
+    ),
     Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnvRecord({})),
-    Effect.runPromise
+    Effect.runPromise,
   )
 
 const ping = (host?: string) => PulseClient.use((client) => client.ping(host))
@@ -48,8 +55,10 @@ test("posts the host to /api/ping with the API key as a bearer token", () =>
   run(
     Effect.gen(function* () {
       yield* ping("box-a")
-      expect(received).toEqual([{ method: "POST", path: "/api/ping", authorization: Option.some("Bearer test-key"), body: { host: "box-a" } }])
-    })
+      expect(received).toEqual([
+        { method: "POST", path: "/api/ping", authorization: Option.some("Bearer test-key"), body: { host: "box-a" } },
+      ])
+    }),
   ))
 
 test("defaults the host to this machine's hostname", () =>
@@ -57,7 +66,7 @@ test("defaults the host to this machine's hostname", () =>
     Effect.gen(function* () {
       yield* ping()
       expect(received[0]?.body).toEqual({ host: hostname() })
-    })
+    }),
   ))
 
 test("a server error fails with a PulseError", () => {
@@ -67,7 +76,7 @@ test("a server error fails with a PulseError", () => {
       const error = yield* Effect.flip(ping("box-a"))
       expect(error._tag).toBe("PulseError")
       expect(error.message).toContain("box-a")
-    })
+    }),
   )
 })
 
@@ -78,7 +87,7 @@ test("a missing API key fails before calling the server", () =>
       expect(error._tag).toBe("CredentialsError")
       expect(received).toEqual([])
     }),
-    {}
+    {},
   ))
 
 // Keeps the heartbeat layer up while `during` runs.
@@ -86,10 +95,10 @@ const withHeartbeat = <A, E>(during: Effect.Effect<A, E>, interval: Duration.Inp
   during.pipe(
     Effect.provide(
       heartbeat({ origin: server.url.origin, host: "box-a", interval, retryDelay: 5 }).pipe(
-        Layer.provide([FetchHttpClient.layer, keyringLayer(memoryKeyring({ PULSE_API_KEY: "test-key" }))])
-      )
+        Layer.provide([FetchHttpClient.layer, keyringLayer(memoryKeyring({ PULSE_API_KEY: "test-key" }))]),
+      ),
     ),
-    Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnvRecord({}))
+    Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnvRecord({})),
   )
 
 test("heartbeat pings right away and then on every interval", () =>

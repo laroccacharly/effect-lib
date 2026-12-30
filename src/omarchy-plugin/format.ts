@@ -31,11 +31,10 @@ const enabledLine = ({ plugin, enabled }: InstallResult, section: Option.Option<
   })
 }
 
-export const installLines = (result: InstallResult, section: Option.Option<Section> = Option.none()): ReadonlyArray<string> => [
-  ...staleLines(result.removedStale),
-  ...linkedLines(result),
-  enabledLine(result, section),
-]
+export const installLines = (
+  result: InstallResult,
+  section: Option.Option<Section> = Option.none(),
+): ReadonlyArray<string> => [...staleLines(result.removedStale), ...linkedLines(result), enabledLine(result, section)]
 
 const when = (condition: boolean, line: string): ReadonlyArray<string> => {
   if (!condition) {
@@ -55,11 +54,7 @@ export const uninstallLines = ({ plugin, disabled, unlinked }: UninstallResult):
   if (!disabled && !unlinked) {
     return [`${plugin.id} is not installed`]
   }
-  return [
-    ...when(disabled, `Disabled ${plugin.id}`),
-    ...when(unlinked, `Removed ${plugin.link}`),
-    "Uninstalled",
-  ]
+  return [...when(disabled, `Disabled ${plugin.id}`), ...when(unlinked, `Removed ${plugin.link}`), "Uninstalled"]
 }
 
 const describeLink = (path: string, link: LinkState) =>
@@ -69,7 +64,7 @@ const describeLink = (path: string, link: LinkState) =>
       NotALink: () => `${path} (not a symlink)`,
       Ours: ({ target }) => `${path} -> ${target}`,
       Elsewhere: ({ target }) => `${path} -> ${target} (not this checkout)`,
-    })
+    }),
   )
 
 const describeShellPlugin = (plugin: Option.Option<ShellPlugin>) =>

@@ -21,17 +21,23 @@ export const publishOnTailnet = Effect.fnUntraced(function* publishOnTailnet<E, 
   }
   yield* serve(ports.value)
   const url = yield* tailnetUrl(ports.value.tailscalePort)
-  yield* Effect.logInfo(`Published ${config.name} on the tailnet at ${Option.getOrElse(url, () => `https port ${ports.value.tailscalePort}`)}`)
+  yield* Effect.logInfo(
+    `Published ${config.name} on the tailnet at ${Option.getOrElse(url, () => `https port ${ports.value.tailscalePort}`)}`,
+  )
 })
 
 // Removing the unit matters more than the mapping, which only answers 502 once the server is gone.
-export const unpublishFromTailnet = Effect.fnUntraced(function* unpublishFromTailnet<E, R>(config: ServiceConfig<E, R>) {
+export const unpublishFromTailnet = Effect.fnUntraced(function* unpublishFromTailnet<E, R>(
+  config: ServiceConfig<E, R>,
+) {
   const ports = tailnetPorts(config)
   if (Option.isNone(ports)) {
     return
   }
   yield* unserveIfOurs(ports.value).pipe(
-    Effect.catch((error) => Effect.logWarning(`left the tailnet mapping in place: ${error.message}`).pipe(Effect.as(false)))
+    Effect.catch((error) =>
+      Effect.logWarning(`left the tailnet mapping in place: ${error.message}`).pipe(Effect.as(false)),
+    ),
   )
 })
 
@@ -43,7 +49,11 @@ const serviceUrl = <E, R>(config: ServiceConfig<E, R>, port: number) =>
   })
 
 // The URL alone on the first line, so a script can read it, then the QR code to open it on a phone.
-export const printServiceUrl = Effect.fnUntraced(function* printServiceUrl<E, R>(config: ServiceConfig<E, R>, port: number, qr: boolean) {
+export const printServiceUrl = Effect.fnUntraced(function* printServiceUrl<E, R>(
+  config: ServiceConfig<E, R>,
+  port: number,
+  qr: boolean,
+) {
   const url = yield* serviceUrl(config, port)
   yield* Console.log(url)
   if (qr) {
@@ -63,7 +73,10 @@ export const logServiceUrls = Effect.fnUntraced(function* logServiceUrls<E, R>(c
   }
   const url = yield* tailnetUrl(ports.value.tailscalePort)
   yield* url.pipe(
-    Option.match({ onNone: () => "Tailnet URL: unknown, tailscale is not running", onSome: (found) => `Tailnet URL: ${found}` }),
-    Effect.logInfo
+    Option.match({
+      onNone: () => "Tailnet URL: unknown, tailscale is not running",
+      onSome: (found) => `Tailnet URL: ${found}`,
+    }),
+    Effect.logInfo,
   )
 })

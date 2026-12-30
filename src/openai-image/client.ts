@@ -35,17 +35,27 @@ export interface ImageOptions {
   readonly model?: string
 }
 
-export class OpenAIImageError extends Schema.TaggedError<OpenAIImageError, { readonly brand: unique symbol }>()("OpenAIImageError", {
-  message: Schema.String,
-}) {}
+export class OpenAIImageError extends Schema.TaggedError<OpenAIImageError, { readonly brand: unique symbol }>()(
+  "OpenAIImageError",
+  {
+    message: Schema.String,
+  },
+) {}
 
 export class OpenAIImage extends Context.Service<
   OpenAIImage,
   {
     // A new PNG from the prompt.
-    readonly generate: (prompt: string, options?: ImageOptions) => Effect.Effect<Uint8Array<ArrayBuffer>, OpenAIImageError | CredentialsError>
+    readonly generate: (
+      prompt: string,
+      options?: ImageOptions,
+    ) => Effect.Effect<Uint8Array<ArrayBuffer>, OpenAIImageError | CredentialsError>
     // A new PNG from the prompt and reference images, e.g. `Bun.file(path)`.
-    readonly edit: (prompt: string, images: Array.NonEmptyReadonlyArray<Blob>, options?: ImageOptions) => Effect.Effect<Uint8Array<ArrayBuffer>, OpenAIImageError | CredentialsError>
+    readonly edit: (
+      prompt: string,
+      images: Array.NonEmptyReadonlyArray<Blob>,
+      options?: ImageOptions,
+    ) => Effect.Effect<Uint8Array<ArrayBuffer>, OpenAIImageError | CredentialsError>
   }
 >()("effect-lib/openai-image/client/OpenAIImage") {}
 
@@ -80,7 +90,7 @@ export interface OpenAIImageOptions {
 }
 
 export const make = Effect.fn("openaiImage.make")(function* (
-  options: OpenAIImageOptions = {}
+  options: OpenAIImageOptions = {},
 ): Effect.fn.Return<OpenAIImage["Service"], never, HttpClient.HttpClient | Keyring> {
   const api = yield* apiClient(options.origin ?? ORIGIN)
 
@@ -89,23 +99,28 @@ export const make = Effect.fn("openaiImage.make")(function* (
       Effect.flatMap((key) => api.http.execute(HttpClientRequest.bearerToken(request, Redacted.value(key)))),
       Effect.flatMap(decodeImage),
       Effect.catchTags({
-        HttpClientError: (error) => Effect.fail(new OpenAIImageError({ message: `could not ${action} an image: ${error.message}` })),
-        SchemaError: (error) => Effect.fail(new OpenAIImageError({ message: `could not ${action} an image: ${error.message}` })),
-      })
+        HttpClientError: (error) =>
+          Effect.fail(new OpenAIImageError({ message: `could not ${action} an image: ${error.message}` })),
+        SchemaError: (error) =>
+          Effect.fail(new OpenAIImageError({ message: `could not ${action} an image: ${error.message}` })),
+      }),
     )
 
   const generate = Effect.fn("OpenAIImage.generate")(function* generate(
     prompt: string,
-    imageOptions: ImageOptions = {}
+    imageOptions: ImageOptions = {},
   ): Effect.fn.Return<Uint8Array<ArrayBuffer>, OpenAIImageError | CredentialsError> {
     const body = { ...settings(imageOptions), n: 1, prompt }
-    return yield* send("generate", HttpClientRequest.post("/v1/images/generations").pipe(HttpClientRequest.bodyJsonUnsafe(body)))
+    return yield* send(
+      "generate",
+      HttpClientRequest.post("/v1/images/generations").pipe(HttpClientRequest.bodyJsonUnsafe(body)),
+    )
   })
 
   const edit = Effect.fn("OpenAIImage.edit")(function* edit(
     prompt: string,
     images: Array.NonEmptyReadonlyArray<Blob>,
-    imageOptions: ImageOptions = {}
+    imageOptions: ImageOptions = {},
   ): Effect.fn.Return<Uint8Array<ArrayBuffer>, OpenAIImageError | CredentialsError> {
     const form = new FormData()
     for (const [field, value] of Record.toEntries({ ...settings(imageOptions), n: "1", prompt })) {
@@ -119,4 +134,6 @@ export const make = Effect.fn("openaiImage.make")(function* (
 })
 
 // Needs an HttpClient (FetchHttpClient.layer) and the Keyring the API key is read from.
-export const layer = (options: OpenAIImageOptions = {}): Layer.Layer<OpenAIImage, never, HttpClient.HttpClient | Keyring> => Layer.effect(OpenAIImage, make(options))
+export const layer = (
+  options: OpenAIImageOptions = {},
+): Layer.Layer<OpenAIImage, never, HttpClient.HttpClient | Keyring> => Layer.effect(OpenAIImage, make(options))

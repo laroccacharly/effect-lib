@@ -14,7 +14,9 @@ export const runToEnd = Effect.fnUntraced(function* runToEnd(command: ChildProce
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
   return yield* Effect.gen(function* () {
     const handle = yield* spawner.spawn(command)
-    const [stdout, stderr, code] = yield* Effect.all([text(handle.stdout), text(handle.stderr), handle.exitCode], { concurrency: 3 })
+    const [stdout, stderr, code] = yield* Effect.all([text(handle.stdout), text(handle.stderr), handle.exitCode], {
+      concurrency: 3,
+    })
     return { stdout, stderr, code } satisfies Output
   }).pipe(Effect.scoped)
 })

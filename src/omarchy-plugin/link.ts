@@ -15,7 +15,7 @@ export type LinkState =
 const isLink = (fs: FileSystem.FileSystem, path: string) =>
   fs.lstat(path).pipe(
     Effect.map((info) => info.type === "SymbolicLink"),
-    Effect.option
+    Effect.option,
   )
 
 export const readLinkState = Effect.fnUntraced(function* readLinkState(path: string, root: string) {
@@ -33,24 +33,32 @@ export const readLinkState = Effect.fnUntraced(function* readLinkState(path: str
   if (Option.isNone(real)) {
     return { _tag: "Elsewhere", target, dangling: true } satisfies LinkState
   }
-  const ours = yield* fs.realPath(root).pipe(Effect.map((rootReal) => rootReal === real.value), Effect.orElseSucceed(() => false))
+  const ours = yield* fs.realPath(root).pipe(
+    Effect.map((rootReal) => rootReal === real.value),
+    Effect.orElseSucceed(() => false),
+  )
   if (!ours) {
     return { _tag: "Elsewhere", target, dangling: false } satisfies LinkState
   }
   return { _tag: "Ours", target } satisfies LinkState
 })
 
-const removeFailure = (path: string) => (cause: { message: string }) => new OmarchyPluginError({ message: `could not remove ${path}: ${cause.message}` })
+const removeFailure = (path: string) => (cause: { message: string }) =>
+  new OmarchyPluginError({ message: `could not remove ${path}: ${cause.message}` })
 
 // Ids under the plugins dir that link to this checkout under another name, e.g. from before the manifest id changed.
 export const staleIds = Effect.fnUntraced(function* staleIds(plugin: Plugin) {
   const fs = yield* FileSystem.FileSystem
   const names = yield* fs.readDirectory(plugin.pluginsDir).pipe(Effect.orElseSucceed(() => []))
   const others = Array.filter(names, (name) => name !== plugin.id)
-  const states = yield* Effect.forEach(others, (name) => readLinkState(linkPath(plugin.pluginsDir, name), plugin.root), { concurrency: 1 })
+  const states = yield* Effect.forEach(
+    others,
+    (name) => readLinkState(linkPath(plugin.pluginsDir, name), plugin.root),
+    { concurrency: 1 },
+  )
   return Array.map(
     Array.filter(Array.zip(others, states), ([, state]) => Predicate.isTagged(state, "Ours")),
-    ([name]) => name
+    ([name]) => name,
   )
 })
 
@@ -69,11 +77,13 @@ export const ensureLink = Effect.fnUntraced(function* ensureLink(plugin: Plugin)
     return false
   }
   if (state._tag !== "Missing") {
-    return yield* new OmarchyPluginError({ message: `${plugin.link} already exists and is not a link to ${plugin.root}. Move it away first.` })
+    return yield* new OmarchyPluginError({
+      message: `${plugin.link} already exists and is not a link to ${plugin.root}. Move it away first.`,
+    })
   }
   yield* fs.makeDirectory(plugin.pluginsDir, { recursive: true }).pipe(
     Effect.andThen(fs.symlink(plugin.root, plugin.link)),
-    Effect.mapError((cause) => new OmarchyPluginError({ message: `could not link ${plugin.link}: ${cause.message}` }))
+    Effect.mapError((cause) => new OmarchyPluginError({ message: `could not link ${plugin.link}: ${cause.message}` })),
   )
   return true
 })
@@ -85,7 +95,9 @@ export const isRemovable = Effect.fnUntraced(function* isRemovable(plugin: Plugi
     return false
   }
   if (state._tag === "NotALink" || (state._tag === "Elsewhere" && !state.dangling)) {
-    return yield* new OmarchyPluginError({ message: `${plugin.link} is not a link to ${plugin.root}; leaving it alone` })
+    return yield* new OmarchyPluginError({
+      message: `${plugin.link} is not a link to ${plugin.root}; leaving it alone`,
+    })
   }
   return true
 })

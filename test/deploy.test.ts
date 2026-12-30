@@ -3,7 +3,15 @@ import { BunServices } from "@effect/platform-bun"
 import { Array, ConfigProvider, Effect, FileSystem, Option, Record, Schema, type Scope, String } from "effect"
 import { Command } from "effect/cli"
 import { layer, memoryKeyring, secret } from "../src/credentials/index.ts"
-import { type AppSecret, Cloudflare, commitVersion, type DeployOptions, make, type Settings, workerVersion } from "../src/deploy/index.ts"
+import {
+  type AppSecret,
+  Cloudflare,
+  commitVersion,
+  type DeployOptions,
+  make,
+  type Settings,
+  workerVersion,
+} from "../src/deploy/index.ts"
 import { runTest, type TestServices } from "./harness.ts"
 
 const EmailAuthSecret = secret("EMAIL_AUTH_SECRET")
@@ -14,7 +22,9 @@ const workerSecrets = (...secrets: ReadonlyArray<AppSecret>) => [...Cloudflare.d
 
 test("rejects removed deploy options instead of silently skipping secrets or verification", () => {
   const legacy = { app: "demo", secrets: [], credentials: [], url: "DEMO_URL", cloudflare: false }
-  expect(() => make(legacy)).toThrow("Removed deploy options: url, credentials, cloudflare. Use secrets and verification instead")
+  expect(() => make(legacy)).toThrow(
+    "Removed deploy options: url, credentials, cloudflare. Use secrets and verification instead",
+  )
   const legacyVerification = { app: "demo", secrets: [], verification: { credentials: [], wait: () => Effect.void } }
   expect(() => make(legacyVerification)).toThrow("Removed verification option: credentials. Use secrets instead.")
 })
@@ -37,7 +47,12 @@ const worker = Bun.serve({
 
 afterAll(() => worker.stop(true))
 
-const stored = { WORKER_CLOUDFLARE_API_TOKEN: "worker-token", CLOUDFLARE_ACCOUNT_ID: "account", ALCHEMY_STATE_PASSPHRASE: "state-passphrase", DEMO_URL: worker.url.origin }
+const stored = {
+  WORKER_CLOUDFLARE_API_TOKEN: "worker-token",
+  CLOUDFLARE_ACCOUNT_ID: "account",
+  ALCHEMY_STATE_PASSPHRASE: "state-passphrase",
+  DEMO_URL: worker.url.origin,
+}
 
 // A project whose node_modules/.bin/alchemy records its arguments and environment instead of deploying.
 const fakeAlchemy = `#!/bin/sh
@@ -61,7 +76,8 @@ let project = ""
 
 const inProject = (name: string) => `${project}/${name}`
 
-const git = (...args: ReadonlyArray<string>) => Bun.spawnSync(["git", "-c", "user.name=test", "-c", "user.email=test@example.com", ...args], { cwd: project })
+const git = (...args: ReadonlyArray<string>) =>
+  Bun.spawnSync(["git", "-c", "user.name=test", "-c", "user.email=test@example.com", ...args], { cwd: project })
 
 // Read when it runs, since each test has its own project.
 const projectVersion = Effect.sync(() => project).pipe(Effect.flatMap((directory) => commitVersion(directory)))
@@ -94,15 +110,24 @@ afterEach(() => {
 })
 
 // `bun run deploy <args>` with `env` as the secrets' environment and `keyring` in the keyring, never the real ones.
-const deploy = <S extends Settings>(options: DeployOptions<S>, args: ReadonlyArray<string>, env: Record<string, string> = {}, keyring: Record<string, string> = stored) =>
+const deploy = <S extends Settings>(
+  options: DeployOptions<S>,
+  args: ReadonlyArray<string>,
+  env: Record<string, string> = {},
+  keyring: Record<string, string> = stored,
+) =>
   Command.runWith(make(options).command, { version: "0.0.0" })(args).pipe(
     Effect.provide(layer(memoryKeyring(keyring))),
     Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnvRecord(env)),
-    Effect.provide(BunServices.layer)
+    Effect.provide(BunServices.layer),
   )
 
 // What a failed deploy says.
-const deployFailure = <S extends Settings>(...args: Parameters<typeof deploy<S>>) => deploy(...args).pipe(Effect.flip, Effect.map((error) => error.message))
+const deployFailure = <S extends Settings>(...args: Parameters<typeof deploy<S>>) =>
+  deploy(...args).pipe(
+    Effect.flip,
+    Effect.map((error) => error.message),
+  )
 
 const run = <A, E>(body: Effect.Effect<A, E, TestServices | Scope.Scope>) => runTest(body)
 
@@ -114,24 +139,34 @@ const readEnvFile = (name: string) =>
         Array.map(String.split(String.trim(text), "\n"), (line): readonly [string, string] => {
           const [key, value = ""] = String.split(line, /=(.*)/su)
           return [key, value]
-        })
-      )
-    )
+        }),
+      ),
+    ),
   )
 
-const alchemyArgs = FileSystem.FileSystem.use((fs) => fs.readFileString(inProject("alchemy-args"))).pipe(Effect.map((text) => String.split(String.trim(text), "\n")))
+const alchemyArgs = FileSystem.FileSystem.use((fs) => fs.readFileString(inProject("alchemy-args"))).pipe(
+  Effect.map((text) => String.split(String.trim(text), "\n")),
+)
 
 const exists = (name: string) => FileSystem.FileSystem.use((fs) => fs.exists(inProject(name)))
 
 // The Worker serves `version` after `delay`, as a deploy rolling out would.
-const serveLater = (delay: number, version: Option.Option<string>) => Effect.forkChild(Effect.sleep(delay).pipe(Effect.andThen(Effect.sync(() => (served = version)))))
+const serveLater = (delay: number, version: Option.Option<string>) =>
+  Effect.forkChild(Effect.sleep(delay).pipe(Effect.andThen(Effect.sync(() => (served = version)))))
 
 const recordBuildEnv = ["sh", "-c", 'env > "$0"', "build-env"] as const
 
 test("builds with the settings but no secret, then deploys with the keyring's token, the secrets and the settings", () =>
   run(
     Effect.gen(function* () {
-      const options = { app: "demo", secrets: workerSecrets(EmailAuthSecret, PushToken), verification: workerHealth, settings: DeploySettings, build: recordBuildEnv, stage: "prod" }
+      const options = {
+        app: "demo",
+        secrets: workerSecrets(EmailAuthSecret, PushToken),
+        verification: workerHealth,
+        settings: DeploySettings,
+        build: recordBuildEnv,
+        stage: "prod",
+      }
       yield* deploy(options, ["config", "set", "PUBLIC_URL", "https://demo.example.com"])
       exportInShell("CLOUDFLARE_API_TOKEN", "shell-token")
       yield* deploy(options, [], { EMAIL_AUTH_SECRET: "signing-secret" })
@@ -156,7 +191,7 @@ test("builds with the settings but no secret, then deploys with the keyring's to
       expect(deployed["PUBLIC_URL"]).toBe("https://demo.example.com")
       expect(deployed["DEMO_URL"]).toBe(worker.url.origin)
       expect(deployed["DEPLOY_VERSION"]).toBe(version)
-    })
+    }),
   ))
 
 test("the deployed version is the commit, -dirty with uncommitted changes", () =>
@@ -171,19 +206,22 @@ test("the deployed version is the commit, -dirty with uncommitted changes", () =
       yield* deploy({ app: "demo", secrets: workerSecrets(), verification: workerHealth }, [])
       const deployed = yield* readEnvFile("alchemy-env")
       expect(deployed["DEPLOY_VERSION"]).toBe(`${commit}-dirty`)
-    })
+    }),
   ))
 
 test("a Worker's version is DEPLOY_VERSION, the commit where it is unset", () =>
   run(
     Effect.gen(function* () {
-      const versionWith = (env: Record<string, string>) => workerVersion(project).pipe(Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromUnknown(env)))
+      const versionWith = (env: Record<string, string>) =>
+        workerVersion(project).pipe(
+          Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromUnknown(env)),
+        )
       const set = yield* versionWith({ DEPLOY_VERSION: "abc1234" })
       expect(set).toBe("abc1234")
       const unset = yield* versionWith({})
       const commit = yield* projectVersion
       expect(unset).toBe(commit)
-    })
+    }),
   ))
 
 test("deploy waits until /health answers the version just deployed", () =>
@@ -195,7 +233,7 @@ test("deploy waits until /health answers the version just deployed", () =>
       yield* serveLater(600, deployed)
       yield* deploy({ app: "demo", secrets: workerSecrets(), verification: workerHealth }, [])
       expect(healthChecks).toBeGreaterThan(1)
-    })
+    }),
   ))
 
 test(
@@ -207,9 +245,9 @@ test(
         const error = yield* deployFailure({ app: "demo", secrets: workerSecrets(), verification: workerHealth }, [])
         const version = yield* projectVersion
         expect(error).toContain(`${worker.url.origin}/health still answers 04a40f3, not ${version}`)
-      })
+      }),
     ),
-  15_000
+  15_000,
 )
 
 test("check waits for /health to answer this checkout's version, with only the url and no alchemy", () =>
@@ -218,21 +256,31 @@ test("check waits for /health to answer this checkout's version, with only the u
       const deployedVersion = yield* projectVersion
       served = Option.none()
       yield* serveLater(300, Option.some(deployedVersion))
-      yield* deploy({ app: "demo", secrets: workerSecrets(EmailAuthSecret), verification: workerHealth, build: recordBuildEnv }, ["check"], {}, { DEMO_URL: worker.url.origin })
+      yield* deploy(
+        { app: "demo", secrets: workerSecrets(EmailAuthSecret), verification: workerHealth, build: recordBuildEnv },
+        ["check"],
+        {},
+        { DEMO_URL: worker.url.origin },
+      )
       expect(healthChecks).toBeGreaterThan(1)
       const outputs = yield* Effect.all([exists("build-env"), exists("alchemy-args")], { concurrency: 1 })
       expect(outputs).toEqual([false, false])
-    })
+    }),
   ))
 
 test("a url that is no https origin fails before building", () =>
   run(
     Effect.gen(function* () {
-      const error = yield* deployFailure({ app: "demo", secrets: workerSecrets(), verification: workerHealth, build: recordBuildEnv }, [], {}, { ...stored, DEMO_URL: "http://demo.example.com" })
+      const error = yield* deployFailure(
+        { app: "demo", secrets: workerSecrets(), verification: workerHealth, build: recordBuildEnv },
+        [],
+        {},
+        { ...stored, DEMO_URL: "http://demo.example.com" },
+      )
       expect(error).toContain("DEMO_URL")
       const built = yield* exists("build-env")
       expect(built).toBe(false)
-    })
+    }),
   ))
 
 test("a checkout outside git fails before building", () =>
@@ -240,41 +288,58 @@ test("a checkout outside git fails before building", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
       yield* fs.remove(inProject(".git"), { recursive: true })
-      const error = yield* deployFailure({ app: "demo", secrets: workerSecrets(), verification: workerHealth, build: recordBuildEnv }, [])
+      const error = yield* deployFailure(
+        { app: "demo", secrets: workerSecrets(), verification: workerHealth, build: recordBuildEnv },
+        [],
+      )
       expect(error).toContain("git describe failed")
       const built = yield* exists("build-env")
       expect(built).toBe(false)
-    })
+    }),
   ))
 
 test("an app can deploy with another token, such as CLOUDFLARE_API_TOKEN", () =>
   run(
     Effect.gen(function* () {
-      yield* deploy({ app: "demo", secrets: Cloudflare.deploySecrets("CLOUDFLARE_API_TOKEN"), verification: workerHealth }, [], {}, { ...stored, CLOUDFLARE_API_TOKEN: "app-token" })
+      yield* deploy(
+        { app: "demo", secrets: Cloudflare.deploySecrets("CLOUDFLARE_API_TOKEN"), verification: workerHealth },
+        [],
+        {},
+        { ...stored, CLOUDFLARE_API_TOKEN: "app-token" },
+      )
       const deployed = yield* readEnvFile("alchemy-env")
       expect(deployed["CLOUDFLARE_API_TOKEN"]).toBe("app-token")
-    })
+    }),
   ))
 
 test("does not inherit an optional credential's alias when its source is absent", () =>
   run(
     Effect.gen(function* () {
       exportInShell("NUMBER_ALIAS", "not a number")
-      const optionalNumber = secret("OPTIONAL_NUMBER", { optional: true, schema: Schema.String.check(Schema.isPattern(/^\d+$/u)), sensitive: false, exportAs: "NUMBER_ALIAS" })
+      const optionalNumber = secret("OPTIONAL_NUMBER", {
+        optional: true,
+        schema: Schema.String.check(Schema.isPattern(/^\d+$/u)),
+        sensitive: false,
+        exportAs: "NUMBER_ALIAS",
+      })
       yield* deploy({ app: "demo", secrets: [optionalNumber], build: recordBuildEnv }, [])
       const deployed = yield* readEnvFile("alchemy-env")
       expect(deployed["NUMBER_ALIAS"]).toBeUndefined()
       const built = yield* readEnvFile("build-env")
       expect(built["NUMBER_ALIAS"]).toBeUndefined()
-    })
+    }),
   ))
 
 test("rejects conflicting source and destination definitions before exposing auth commands", () => {
   const publicEmail = secret("EMAIL_AUTH_SECRET", { sensitive: false })
   const verification = { secrets: [publicEmail], wait: () => Effect.void }
-  expect(() => make({ app: "demo", secrets: [EmailAuthSecret], verification })).toThrow("Conflicting definitions for deploy secret EMAIL_AUTH_SECRET")
+  expect(() => make({ app: "demo", secrets: [EmailAuthSecret], verification })).toThrow(
+    "Conflicting definitions for deploy secret EMAIL_AUTH_SECRET",
+  )
   const pushAsEmail = secret("PUSH_TOKEN", { optional: true, exportAs: "EMAIL_AUTH_SECRET" })
-  expect(() => make({ app: "demo", secrets: [EmailAuthSecret, pushAsEmail] })).toThrow("Multiple deploy secrets export as EMAIL_AUTH_SECRET")
+  expect(() => make({ app: "demo", secrets: [EmailAuthSecret, pushAsEmail] })).toThrow(
+    "Multiple deploy secrets export as EMAIL_AUTH_SECRET",
+  )
 })
 
 test("the build never sees a sensitive secret, even one exported in the shell", () =>
@@ -282,13 +347,17 @@ test("the build never sees a sensitive secret, even one exported in the shell", 
     Effect.gen(function* () {
       exportInShell("EMAIL_AUTH_SECRET", "shell-secret")
       exportInShell("WORKER_CLOUDFLARE_API_TOKEN", "shell-worker-token")
-      yield* deploy({ app: "demo", secrets: workerSecrets(EmailAuthSecret), verification: workerHealth, build: recordBuildEnv }, [], { EMAIL_AUTH_SECRET: "shell-secret" })
+      yield* deploy(
+        { app: "demo", secrets: workerSecrets(EmailAuthSecret), verification: workerHealth, build: recordBuildEnv },
+        [],
+        { EMAIL_AUTH_SECRET: "shell-secret" },
+      )
       const built = yield* readEnvFile("build-env")
       expect(built["EMAIL_AUTH_SECRET"]).toBeUndefined()
       expect(built["WORKER_CLOUDFLARE_API_TOKEN"]).toBeUndefined()
       const deployed = yield* readEnvFile("alchemy-env")
       expect(deployed["EMAIL_AUTH_SECRET"]).toBe("shell-secret")
-    })
+    }),
   ))
 
 test("a variable in the shell wins over the saved setting", () =>
@@ -300,17 +369,20 @@ test("a variable in the shell wins over the saved setting", () =>
       yield* deploy(options, [])
       const deployed = yield* readEnvFile("alchemy-env")
       expect(deployed["PUBLIC_URL"]).toBe("https://shell.example.com")
-    })
+    }),
   ))
 
 test("a missing secret fails before building", () =>
   run(
     Effect.gen(function* () {
-      const error = yield* deployFailure({ app: "demo", secrets: workerSecrets(EmailAuthSecret), verification: workerHealth, build: recordBuildEnv }, [])
+      const error = yield* deployFailure(
+        { app: "demo", secrets: workerSecrets(EmailAuthSecret), verification: workerHealth, build: recordBuildEnv },
+        [],
+      )
       expect(error).toContain("EMAIL_AUTH_SECRET")
       const outputs = yield* Effect.all([exists("build-env"), exists("alchemy-args")], { concurrency: 1 })
       expect(outputs).toEqual([false, false])
-    })
+    }),
   ))
 
 const recordPreflightEnv = ["sh", "-c", 'env > "$0"', "preflight-env"] as const
@@ -319,9 +391,15 @@ test("preflight checks run first, without secrets, then build and deploy", () =>
   run(
     Effect.gen(function* () {
       yield* deploy(
-        { app: "demo", secrets: workerSecrets(EmailAuthSecret), verification: workerHealth, preflight: [recordPreflightEnv, ["true"]], build: recordBuildEnv },
+        {
+          app: "demo",
+          secrets: workerSecrets(EmailAuthSecret),
+          verification: workerHealth,
+          preflight: [recordPreflightEnv, ["true"]],
+          build: recordBuildEnv,
+        },
         [],
-        { EMAIL_AUTH_SECRET: "shell-secret" }
+        { EMAIL_AUTH_SECRET: "shell-secret" },
       )
       const checked = yield* readEnvFile("preflight-env")
       expect(checked["EMAIL_AUTH_SECRET"]).toBeUndefined()
@@ -330,22 +408,30 @@ test("preflight checks run first, without secrets, then build and deploy", () =>
       expect(built).toBe(true)
       const args = yield* alchemyArgs
       expect(args).toEqual(["deploy", "--yes"])
-    })
+    }),
   ))
 
 test("a failing preflight check stops the deploy before the secrets, the build and alchemy", () =>
   run(
     Effect.gen(function* () {
       const error = yield* deployFailure(
-        { app: "demo", secrets: workerSecrets(EmailAuthSecret), verification: workerHealth, preflight: [["false"], recordPreflightEnv], build: recordBuildEnv },
+        {
+          app: "demo",
+          secrets: workerSecrets(EmailAuthSecret),
+          verification: workerHealth,
+          preflight: [["false"], recordPreflightEnv],
+          build: recordBuildEnv,
+        },
         ["plan"],
         {},
-        {}
+        {},
       )
       expect(error).toContain("false exited with 1")
-      const outputs = yield* Effect.all([exists("preflight-env"), exists("build-env"), exists("alchemy-args")], { concurrency: 1 })
+      const outputs = yield* Effect.all([exists("preflight-env"), exists("build-env"), exists("alchemy-args")], {
+        concurrency: 1,
+      })
       expect(outputs).toEqual([false, false, false])
-    })
+    }),
   ))
 
 test("plan --adopt runs alchemy plan with the version, with no build when none is wired, and never asks /health", () =>
@@ -358,19 +444,21 @@ test("plan --adopt runs alchemy plan with the version, with no build when none i
       const version = yield* projectVersion
       expect(deployed["DEPLOY_VERSION"]).toBe(version)
       expect(healthChecks).toBe(0)
-    })
+    }),
   ))
 
 test("destroy leaves alchemy to ask before deleting", () =>
   run(
     Effect.gen(function* () {
-      yield* deploy({ app: "demo", secrets: workerSecrets(), verification: workerHealth, build: recordBuildEnv }, ["destroy"])
+      yield* deploy({ app: "demo", secrets: workerSecrets(), verification: workerHealth, build: recordBuildEnv }, [
+        "destroy",
+      ])
       const args = yield* alchemyArgs
       expect(args).toEqual(["destroy"])
       const built = yield* exists("build-env")
       expect(built).toBe(false)
       expect(healthChecks).toBe(0)
-    })
+    }),
   ))
 
 test("an app off Cloudflare, without a url, deploys with its own secrets only and waits for no /health", () =>
@@ -394,7 +482,7 @@ test("an app off Cloudflare, without a url, deploys with its own secrets only an
       expect(deployed["CLOUDFLARE_ACCOUNT_ID"]).toBeUndefined()
       expect(deployed["DEPLOY_VERSION"]).toBe(version)
       expect(healthChecks).toBe(0)
-    })
+    }),
   ))
 
 test("alchemy exiting with an error fails the deploy", () =>
@@ -404,5 +492,5 @@ test("alchemy exiting with an error fails the deploy", () =>
       const error = yield* deployFailure({ app: "demo", secrets: workerSecrets(), verification: workerHealth }, [])
       expect(error).toContain("bunx alchemy deploy --yes exited with 3")
       expect(healthChecks).toBe(0)
-    })
+    }),
   ))

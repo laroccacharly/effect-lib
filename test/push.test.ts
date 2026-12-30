@@ -35,9 +35,13 @@ const credentials = { PUSH_APP_TOKEN: "app-token", PUSH_USER_KEY: "user-key" }
 
 const run = <A, E>(effect: Effect.Effect<A, E, Push>, keyring: Record<string, string> = credentials) =>
   effect.pipe(
-    Effect.provide(layer({ origin: server.url.origin }).pipe(Layer.provide([FetchHttpClient.layer, keyringLayer(memoryKeyring(keyring))]))),
+    Effect.provide(
+      layer({ origin: server.url.origin }).pipe(
+        Layer.provide([FetchHttpClient.layer, keyringLayer(memoryKeyring(keyring))]),
+      ),
+    ),
     Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnvRecord({})),
-    Effect.runPromise
+    Effect.runPromise,
   )
 
 // Like on a Worker: no keyring, every credential from `env` through Config.
@@ -45,7 +49,7 @@ const runOnWorker = <A, E>(effect: Effect.Effect<A, E, Push>, env: Record<string
   effect.pipe(
     Effect.provide(layer({ origin: server.url.origin }).pipe(Layer.provide([FetchHttpClient.layer, envOnlyLayer]))),
     Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromUnknown(env)),
-    Effect.runPromise
+    Effect.runPromise,
   )
 
 test("posts the message and title with the credentials to /1/messages.json", () =>
@@ -53,9 +57,13 @@ test("posts the message and title with the credentials to /1/messages.json", () 
     Effect.gen(function* () {
       yield* Push.use((push) => push.notify("Plug unreachable", { title: "humi" }))
       expect(received).toEqual([
-        { method: "POST", path: "/1/messages.json", body: { token: "app-token", user: "user-key", message: "Plug unreachable", title: "humi" } },
+        {
+          method: "POST",
+          path: "/1/messages.json",
+          body: { token: "app-token", user: "user-key", message: "Plug unreachable", title: "humi" },
+        },
       ])
-    })
+    }),
   ))
 
 test("a rejected message fails with Pushover's reasons", () => {
@@ -66,7 +74,7 @@ test("a rejected message fails with Pushover's reasons", () => {
       const error = yield* Effect.flip(Push.use((push) => push.notify("hi")))
       expect(error._tag).toBe("PushError")
       expect(error.message).toContain("user identifier is invalid")
-    })
+    }),
   )
 })
 
@@ -77,16 +85,18 @@ test("missing credentials fail before calling Pushover", () =>
       expect(error._tag).toBe("CredentialsError")
       expect(received).toEqual([])
     }),
-    {}
+    {},
   ))
 
 test("with envOnlyLayer, like on a Worker, both credentials come from the Config", () =>
   runOnWorker(
     Effect.gen(function* () {
       yield* Push.use((push) => push.notify("from a Worker"))
-      expect(Array.map(received, ({ body }) => body)).toEqual([{ token: "app-token", user: "user-key", message: "from a Worker" }])
+      expect(Array.map(received, ({ body }) => body)).toEqual([
+        { token: "app-token", user: "user-key", message: "from a Worker" },
+      ])
     }),
-    credentials
+    credentials,
   ))
 
 test("with envOnlyLayer, a credential missing from the Config fails without a keyring", () =>
@@ -96,5 +106,5 @@ test("with envOnlyLayer, a credential missing from the Config fails without a ke
       expect(error._tag).toBe("CredentialsError")
       expect(received).toEqual([])
     }),
-    { PUSH_APP_TOKEN: "app-token" }
+    { PUSH_APP_TOKEN: "app-token" },
   ))

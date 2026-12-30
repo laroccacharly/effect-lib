@@ -26,8 +26,15 @@ const execArgument = (argument: string) => {
   return escaped
 }
 
-const section = (title: string, directives: ReadonlyArray<readonly [string, string]>, extra: Readonly<Record<string, string>> = {}) =>
-  Array.join([`[${title}]`, ...Array.map([...directives, ...Record.toEntries(extra)], ([key, value]) => `${key}=${value}`)], "\n")
+const section = (
+  title: string,
+  directives: ReadonlyArray<readonly [string, string]>,
+  extra: Readonly<Record<string, string>> = {},
+) =>
+  Array.join(
+    [`[${title}]`, ...Array.map([...directives, ...Record.toEntries(extra)], ([key, value]) => `${key}=${value}`)],
+    "\n",
+  )
 
 const installSection = <E, R>(config: ServiceConfig<E, R>) => {
   if (!startsAtLogin(config)) {
@@ -37,24 +44,34 @@ const installSection = <E, R>(config: ServiceConfig<E, R>) => {
 }
 
 // A standalone CLI needs no entrypoint, even when compiled in place from a script on disk.
-export const execStart = (executable: string, main?: string): readonly string[] =>
-  [executable, ...Option.toArray(Option.fromUndefinedOr(main)), serviceCommandName, runCommandName]
+export const execStart = (executable: string, main?: string): readonly string[] => [
+  executable,
+  ...Option.toArray(Option.fromUndefinedOr(main)),
+  serviceCommandName,
+  runCommandName,
+]
 
 // `execStart` is the full argv, starting with the executable's absolute path.
 export const unitFile = <E, R>(config: ServiceConfig<E, R>, execStart: readonly string[]): string =>
-  `${Array.join([
-    section("Unit", [["Description", escapeSpecifiers(config.description)]], config.extra?.unit),
-    section(
-      "Service",
-      [
-        ["ExecStart", Array.join(Array.map(execStart, execArgument), " ")],
-        ...Array.map(Record.toEntries(config.environment ?? {}), ([key, value]): [string, string] => ["Environment", quote(escapeSpecifiers(`${key}=${value}`))]),
-        ["Restart", config.restart ?? "on-failure"],
-        ["RestartSec", globalThis.String(config.restartSec ?? 30)],
-        // Effect exits with 130 when SIGTERM interrupts it, so a stop or restart is not logged as a failure.
-        ["SuccessExitStatus", "130"],
-      ],
-      config.extra?.service
-    ),
-    ...installSection(config),
-  ], "\n\n")}\n`
+  `${Array.join(
+    [
+      section("Unit", [["Description", escapeSpecifiers(config.description)]], config.extra?.unit),
+      section(
+        "Service",
+        [
+          ["ExecStart", Array.join(Array.map(execStart, execArgument), " ")],
+          ...Array.map(Record.toEntries(config.environment ?? {}), ([key, value]): [string, string] => [
+            "Environment",
+            quote(escapeSpecifiers(`${key}=${value}`)),
+          ]),
+          ["Restart", config.restart ?? "on-failure"],
+          ["RestartSec", globalThis.String(config.restartSec ?? 30)],
+          // Effect exits with 130 when SIGTERM interrupts it, so a stop or restart is not logged as a failure.
+          ["SuccessExitStatus", "130"],
+        ],
+        config.extra?.service,
+      ),
+      ...installSection(config),
+    ],
+    "\n\n",
+  )}\n`

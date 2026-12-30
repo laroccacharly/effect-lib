@@ -27,7 +27,7 @@ const parseAnswer = ({ Status, Answer = [] }: typeof DnsAnswer.Type): Resolution
         }
         return { _tag: "Unavailable" }
       },
-    })
+    }),
   )
 
 // Unavailable when the resolver fails or does not answer within 2 seconds; NotFound on NXDOMAIN.
@@ -37,7 +37,7 @@ const queryARecord = (http: HttpClient.HttpClient, resolver: string) => (hostnam
     Effect.flatMap(HttpClientResponse.schemaBodyJson(DnsAnswer)),
     Effect.map(parseAnswer),
     Effect.timeout("2 seconds"),
-    Effect.orElseSucceed((): Resolution => ({ _tag: "Unavailable" }))
+    Effect.orElseSucceed((): Resolution => ({ _tag: "Unavailable" })),
   )
 
 // Only positive A records are kept for their own TTL. Misses aren't kept, so a domain created a moment later resolves on the next request.

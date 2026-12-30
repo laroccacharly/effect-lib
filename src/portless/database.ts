@@ -103,11 +103,17 @@ export const selectService = (db: Database, name: string): ReadonlyArray<Service
 export const selectServices = (db: Database): ReadonlyArray<ServiceEntry> =>
   decodeServices(db.query(`SELECT ${SERVICE_COLUMNS} FROM services ORDER BY name ASC`).all())
 
-export const selectEvents = (db: Database, name: Option.Option<string>, limit: number): ReadonlyArray<RegistryEvent> => {
+export const selectEvents = (
+  db: Database,
+  name: Option.Option<string>,
+  limit: number,
+): ReadonlyArray<RegistryEvent> => {
   if (Option.isNone(name)) {
     return decodeEvents(db.query(`SELECT ${EVENT_COLUMNS} FROM events ORDER BY id DESC LIMIT ?`).all(limit))
   }
-  return decodeEvents(db.query(`SELECT ${EVENT_COLUMNS} FROM events WHERE name = ? ORDER BY id DESC LIMIT ?`).all(name.value, limit))
+  return decodeEvents(
+    db.query(`SELECT ${EVENT_COLUMNS} FROM events WHERE name = ? ORDER BY id DESC LIMIT ?`).all(name.value, limit),
+  )
 }
 
 const isNoSuchProcess = <C>(cause: C): boolean => Predicate.isObject(cause) && "code" in cause && cause.code === "ESRCH"

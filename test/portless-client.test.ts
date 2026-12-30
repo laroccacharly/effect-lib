@@ -7,20 +7,24 @@ import { readServiceUrl } from "../src/portless/url.ts"
 import { runTest } from "./harness.ts"
 
 // A test registry in a fresh directory.
-const freshRegistry = FileSystem.FileSystem.use((fs) => fs.makeTempDirectoryScoped({ prefix: "portless-client-" })).pipe(
-  Effect.map(PortlessTesting.testRegistry)
-)
+const freshRegistry = FileSystem.FileSystem.use((fs) =>
+  fs.makeTempDirectoryScoped({ prefix: "portless-client-" }),
+).pipe(Effect.map(PortlessTesting.testRegistry))
 
 // Discovers `name` with this environment instead of the process's.
 const discoverWith = (env: Record<string, string>, name: string, options?: PortlessClient.DiscoverOptions) =>
-  PortlessClient.discover(name, options).pipe(Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromUnknown(env)), Effect.result)
+  PortlessClient.discover(name, options).pipe(
+    Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromUnknown(env)),
+    Effect.result,
+  )
 
 test("readServiceUrl reads the trimmed URL file, lets the override variable win, and is null when nothing names a URL", () =>
   runTest(
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
       const registry = yield* freshRegistry
-      const read = (name: string, overrideEnv?: string) => readServiceUrl(name, { directory: registry.directory, overrideEnv })
+      const read = (name: string, overrideEnv?: string) =>
+        readServiceUrl(name, { directory: registry.directory, overrideEnv })
       expect(read("widget")).toBeNull()
 
       yield* registry.fakeService("widget", "http://127.0.0.1:4318")
@@ -34,10 +38,10 @@ test("readServiceUrl reads the trimmed URL file, lets the override variable win,
         // oxlint-disable-next-line effecttsgo/process-env-in-effect -- the plain reader takes the override from the real environment
         Effect.sync(() => (process.env["PORTLESS_TEST_URL"] = "http://127.0.0.1:9999")),
         // oxlint-disable-next-line effecttsgo/process-env-in-effect -- restores it
-        () => Effect.sync(() => delete process.env["PORTLESS_TEST_URL"])
+        () => Effect.sync(() => delete process.env["PORTLESS_TEST_URL"]),
       )
       expect(read("widget", "PORTLESS_TEST_URL")).toBe("http://127.0.0.1:9999")
-    })
+    }),
   ))
 
 test("discover follows $PORTLESS_DIR through Config, prefers a non-empty override, and fails with ServiceNotRunning", () =>
@@ -58,9 +62,11 @@ test("discover follows $PORTLESS_DIR through Config, prefers a non-empty overrid
       expect(fromFile).toMatchObject({ success: "http://127.0.0.1:4318" })
       const emptyOverride = yield* discoverWith({ ...env, WIDGET_URL: "" }, "widget", { overrideEnv: "WIDGET_URL" })
       expect(emptyOverride).toMatchObject({ success: "http://127.0.0.1:4318" })
-      const override = yield* discoverWith({ ...env, WIDGET_URL: "http://127.0.0.1:1" }, "widget", { overrideEnv: "WIDGET_URL" })
+      const override = yield* discoverWith({ ...env, WIDGET_URL: "http://127.0.0.1:1" }, "widget", {
+        overrideEnv: "WIDGET_URL",
+      })
       expect(override).toMatchObject({ success: "http://127.0.0.1:1" })
-    })
+    }),
   ))
 
 test("testRegistry waits for a service registered in its directories, and gives up after its timeout", () =>
@@ -80,5 +86,5 @@ test("testRegistry waits for a service registered in its directories, and gives 
 
       const late = yield* Effect.flip(registry.waitForService("other", "60 millis"))
       expect(late._tag).toBe("ServiceNotRunning")
-    })
+    }),
   ))

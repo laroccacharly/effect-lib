@@ -10,8 +10,11 @@ export type SettingsSchema<S extends Settings> = Schema.Codec<S, S>
 
 export { settingsPath } from "./paths.ts"
 
-const definedEntries = (settings: Settings): Readonly<Record<string, string>> => Record.fromEntries(definedVariables(settings))
+const definedEntries = (settings: Settings): Readonly<Record<string, string>> =>
+  Record.fromEntries(definedVariables(settings))
 
 /** The saved settings as environment variables, none when the file does not exist yet. */
-export const settingsEnvironment = <S extends Settings>(store: JsonStore<S>): Effect.Effect<Readonly<Record<string, string>>, JsonStoreError, FileSystem.FileSystem> =>
+export const settingsEnvironment = <S extends Settings>(
+  store: JsonStore<S>,
+): Effect.Effect<Readonly<Record<string, string>>, JsonStoreError, FileSystem.FileSystem> =>
   store.load.pipe(Effect.map(Option.match({ onNone: () => ({}), onSome: definedEntries })))

@@ -4,7 +4,15 @@ import { Effect, type FileSystem, Option } from "effect"
 import type { ChildProcessSpawner } from "effect/process"
 import { loadPlugin, type Plugin, type PluginConfigInput, resolveConfig } from "./config.ts"
 import { OmarchyPluginError } from "./error.ts"
-import { ensureLink, isRemovable, type LinkState, readLinkState, removeLink, removeStaleLink, staleIds } from "./link.ts"
+import {
+  ensureLink,
+  isRemovable,
+  type LinkState,
+  readLinkState,
+  removeLink,
+  removeStaleLink,
+  staleIds,
+} from "./link.ts"
 import * as Shell from "./shell.ts"
 
 type Services = FileSystem.FileSystem | ChildProcessSpawner.ChildProcessSpawner
@@ -35,7 +43,8 @@ export interface PluginStatus {
   readonly plugin: Plugin
   readonly link: LinkState
   readonly stale: ReadonlyArray<string>
-  readonly shell: { readonly running: false } | { readonly running: true; readonly plugin: Option.Option<Shell.ShellPlugin> }
+  readonly shell:
+    { readonly running: false } | { readonly running: true; readonly plugin: Option.Option<Shell.ShellPlugin> }
 }
 
 const removeStale = Effect.fnUntraced(function* removeStale(plugin: Plugin, id: string) {
@@ -69,7 +78,7 @@ const ensureEnabled = Effect.fnUntraced(function* ensureEnabled(plugin: Plugin, 
 
 // Validates the manifest with `omarchy plugin validate`.
 export const validate = Effect.fn("validate")(function* validate<E = never, R = never>(
-  config: PluginConfigInput<E, R>
+  config: PluginConfigInput<E, R>,
 ): Effect.fn.Return<void, OmarchyPluginError | E, Services | R> {
   const resolved = yield* resolveConfig(config)
   yield* Shell.validate(resolved.root)
@@ -78,7 +87,7 @@ export const validate = Effect.fn("validate")(function* validate<E = never, R = 
 // Links the checkout and enables it, in `section` of the bar when given. Safe to run repeatedly.
 export const install = Effect.fn("install")(function* install<E = never, R = never>(
   config: PluginConfigInput<E, R>,
-  section: Option.Option<Section> = Option.none()
+  section: Option.Option<Section> = Option.none(),
 ): Effect.fn.Return<InstallResult, OmarchyPluginError | E, Services | R> {
   const resolved = yield* resolveConfig(config)
   yield* Shell.requireShell
@@ -95,7 +104,7 @@ export const install = Effect.fn("install")(function* install<E = never, R = nev
 
 // Disables the plugin and removes the link, checking first that the link is this checkout's.
 export const uninstall = Effect.fn("uninstall")(function* uninstall<E = never, R = never>(
-  config: PluginConfigInput<E, R>
+  config: PluginConfigInput<E, R>,
 ): Effect.fn.Return<UninstallResult, OmarchyPluginError | E, Services | R> {
   const resolved = yield* resolveConfig(config)
   yield* Shell.requireShell
@@ -115,7 +124,7 @@ export const uninstall = Effect.fn("uninstall")(function* uninstall<E = never, R
 // Like install, then restarts the shell: its watcher does not follow symlinks and IPC handlers are frozen at
 // first registration, so a restart is the only reliable way to load code changes.
 export const reinstall = Effect.fn("reinstall")(function* reinstall<E = never, R = never>(
-  config: PluginConfigInput<E, R>
+  config: PluginConfigInput<E, R>,
 ): Effect.fn.Return<InstallResult, OmarchyPluginError | E, Services | R> {
   const resolved = yield* resolveConfig(config)
   yield* Shell.requireShell
@@ -142,7 +151,7 @@ const readShell = Effect.fnUntraced(function* readShell(plugin: Plugin) {
 
 // Returns the link, stale links and, when the shell is running, what it knows about the plugin.
 export const status = Effect.fn("status")(function* status<E = never, R = never>(
-  config: PluginConfigInput<E, R>
+  config: PluginConfigInput<E, R>,
 ): Effect.fn.Return<PluginStatus, OmarchyPluginError | E, Services | R> {
   const resolved = yield* resolveConfig(config)
   const plugin = yield* loadPlugin(resolved)

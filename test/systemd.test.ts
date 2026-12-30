@@ -41,7 +41,7 @@ test("applies overrides and extra directives", () => {
       wantedBy: "graphical-session.target",
       extra: { unit: { After: "network-online.target" } },
     },
-    execStart
+    execStart,
   )
   expect(unit).toContain('Environment="PATH=/a:/b"\n')
   expect(unit).toContain("Restart=always\nRestartSec=5\n")
@@ -50,7 +50,13 @@ test("applies overrides and extra directives", () => {
 })
 
 test("escapes arguments systemd would split or expand", () => {
-  const unit = unitFile({ ...config, environment: { NOTE: 'a "b" 50%' } }, ["/my dir/bun", "/repo/src/cli.ts", "100%", "$HOME", 'say "hi"'])
+  const unit = unitFile({ ...config, environment: { NOTE: 'a "b" 50%' } }, [
+    "/my dir/bun",
+    "/repo/src/cli.ts",
+    "100%",
+    "$HOME",
+    'say "hi"',
+  ])
   expect(unit).toContain('ExecStart="/my dir/bun" /repo/src/cli.ts 100%% $$HOME "say \\"hi\\""\n')
   expect(unit).toContain('Environment="NOTE=a \\"b\\" 50%%"\n')
 })
@@ -72,20 +78,31 @@ test("puts the unit in the user unit directory", () => {
 })
 
 // A temp root with a fake bun in each of `directories`, and a PATH made of `onPath` under it, so stableBun searches a PATH we control.
-const fakeBuns = Effect.fn("systemd.test.fakeBuns")(function* (directories: ReadonlyArray<string>, onPath: ReadonlyArray<string>) {
+const fakeBuns = Effect.fn("systemd.test.fakeBuns")(function* (
+  directories: ReadonlyArray<string>,
+  onPath: ReadonlyArray<string>,
+) {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
   const root = yield* fs.makeTempDirectoryScoped({ prefix: "stable-bun-" })
   yield* Effect.forEach(
     directories,
     (directory) =>
-      fs.makeDirectory(path.join(root, directory), { recursive: true }).pipe(
-        Effect.andThen(fs.writeFileString(path.join(root, directory, "bun"), "")),
-        Effect.andThen(fs.chmod(path.join(root, directory, "bun"), 0o755))
-      ),
-    { concurrency: 1, discard: true }
+      fs
+        .makeDirectory(path.join(root, directory), { recursive: true })
+        .pipe(
+          Effect.andThen(fs.writeFileString(path.join(root, directory, "bun"), "")),
+          Effect.andThen(fs.chmod(path.join(root, directory, "bun"), 0o755)),
+        ),
+    { concurrency: 1, discard: true },
   )
-  return { root, searchPath: Array.join(Array.map(onPath, (directory) => path.join(root, directory)), ":") }
+  return {
+    root,
+    searchPath: Array.join(
+      Array.map(onPath, (directory) => path.join(root, directory)),
+      ":",
+    ),
+  }
 })
 
 test("stableBun skips versioned installs for the first bun that survives an upgrade", () =>
@@ -93,10 +110,13 @@ test("stableBun skips versioned installs for the first bun that survives an upgr
     Effect.gen(function* () {
       const path = yield* Path.Path
       const versioned = ["mise/installs/bun/1.4.2/bin", "mise/installs/bun/1/bin"]
-      const { root, searchPath } = yield* fakeBuns([...versioned, "mise/shims"], ["missing", ...versioned, "mise/shims"])
+      const { root, searchPath } = yield* fakeBuns(
+        [...versioned, "mise/shims"],
+        ["missing", ...versioned, "mise/shims"],
+      )
       const bun = yield* stableBun(searchPath)
       expect(bun).toBe(path.join(root, "mise/shims/bun"))
-    })
+    }),
   ))
 
 test("stableBun fails when every bun on PATH is a versioned install", () =>
@@ -105,7 +125,7 @@ test("stableBun fails when every bun on PATH is a versioned install", () =>
       const { searchPath } = yield* fakeBuns(["Cellar/bun/1.4.2/bin"], ["Cellar/bun/1.4.2/bin"])
       const error = yield* Effect.flip(stableBun(searchPath))
       expect(error.message).toContain("no bun on PATH")
-    })
+    }),
   ))
 
 const fixtureCli = Bun.fileURLToPath(new URL("fixtures/service-cli.ts", import.meta.url))
@@ -120,7 +140,7 @@ test("install refuses a tailscalePort without a server port", () =>
       expect(error.message).toBe("tailscalePort needs port, the server port it publishes")
       const written = yield* fs.exists(path.join(unitDir, "bot.service"))
       expect(written).toBe(false)
-    })
+    }),
   ))
 
 test("service run runs the config's Effect in the foreground", () =>
@@ -135,7 +155,7 @@ test("service run runs the config's Effect in the foreground", () =>
       expect(ran).toBe(true)
       const marker = yield* fs.readFileString(markerPath)
       expect(marker).toBe(`ran ${child.pid}`)
-    })
+    }),
   ))
 
 // Installs a real user unit, which systemd starts by re-entering the fixture CLI: LIVE=1 bun test systemd
@@ -147,7 +167,8 @@ test.skipIf(!isLive)("live: systemd runs the Effect through bun <Bun.main> servi
       const liveName = `effect-lib-live-${process.pid}`
       const directory = yield* fs.makeTempDirectoryScoped()
       const liveMarker = path.join(directory, "live-marker")
-      const fixture = (...args: string[]) => runBun([fixtureCli, "service", ...args], { SERVICE_NAME: liveName, MARKER_PATH: liveMarker })
+      const fixture = (...args: string[]) =>
+        runBun([fixtureCli, "service", ...args], { SERVICE_NAME: liveName, MARKER_PATH: liveMarker })
       const unit = unitPath({ ...config, name: liveName })
       yield* Effect.addFinalizer(() => fixture("uninstall").pipe(Effect.ignore))
 
@@ -163,5 +184,6 @@ test.skipIf(!isLive)("live: systemd runs the Effect through bun <Bun.main> servi
       yield* fixture("uninstall")
       const kept = yield* fs.exists(unit)
       expect(kept).toBe(false)
-    })
-  ))
+    }),
+  ),
+)
