@@ -1,7 +1,7 @@
 // The vault protocol: a separate process that holds secrets, can be locked, and answers GET /secrets/:name on a Unix socket.
 // Read-only on purpose: apps read through it, and only the vault's own commands change what it holds.
 
-import { Config, type Duration, Effect, Option, Schema, String as Str } from "effect"
+import { Config, type Duration, Effect, Option, Schema, String } from "effect"
 import {
   defaultEffectLibHome,
   EFFECT_LIB_HOME_ENV,
@@ -32,7 +32,7 @@ const nonEmptyEnv = (name: string): Effect.Effect<Option.Option<string>> =>
   Config.String(name).pipe(
     Config.withDefault(""),
     Effect.orElseSucceed(() => ""),
-    Effect.map((value) => Option.liftPredicate(value, (text) => Str.isNonEmpty(Str.trim(text)))),
+    Effect.map((value) => Option.liftPredicate(value, (text) => String.isNonEmpty(String.trim(text)))),
   )
 
 const defaultSocket: Effect.Effect<string> = Effect.gen(function* () {

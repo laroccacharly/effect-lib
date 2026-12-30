@@ -26,6 +26,7 @@ const bunServer = (server: ServerOptions, port: number) => BunHttpServer.layer({
 // The port `name` used last, so its URL survives a restart; a port the OS picks on its first start, or when another
 // process took the old one meanwhile (Bun.serve dies on a taken port, so any failure to bind it falls back).
 const stableHttpServer = (name: string, server: ServerOptions) =>
+  // oxlint-disable-next-line ts-lint/no-layer-unwrap -- chooses between reusing the last port with fallback and picking any port.
   Layer.unwrap(
     Effect.gen(function* () {
       const registry = yield* Registry

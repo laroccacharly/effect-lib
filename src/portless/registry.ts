@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite"
-import { Array as Arr, Clock, Context, Effect, FileSystem, Layer, Option, type Scope, String as Str } from "effect"
+import { Array, Clock, Context, Effect, FileSystem, Layer, Option, type Scope, String } from "effect"
 import { SecureRandom } from "effect/crypto"
 import { DEFAULT_EVENTS_LIMIT, EVENT_KIND_STALE, EVENT_KIND_STARTED, EVENT_KIND_STOPPED, PORTLESS_DIRECTORY_MODE, REGISTRY_FILE_MODE } from "./constants.ts"
 import { deleteService, insertEvent, isPidAlive, selectEvents, selectPort, selectService, selectServices, upsertPort, upsertService, withDatabase } from "./database.ts"
@@ -43,7 +43,7 @@ interface Registration {
   readonly inode: Option.Option<bigint>
 }
 
-const withoutTrailingSlash = (url: string) => Str.replace(/\/+$/u, "")(url)
+const withoutTrailingSlash = (url: string) => String.replace(/\/+$/u, "")(url)
 
 const eventOf = (entry: ServiceEntry, kind: string, detail: string, at: number): Omit<RegistryEvent, "id"> => ({
   name: entry.name,
@@ -56,7 +56,7 @@ const eventOf = (entry: ServiceEntry, kind: string, detail: string, at: number):
 // The URL's explicit port; none for a URL on its scheme's default port.
 const portOf = (url: string): Option.Option<number> => {
   const port = URL.parse(url)?.port ?? ""
-  return Option.map(Option.liftPredicate(port, Str.isNonEmpty), Number)
+  return Option.map(Option.liftPredicate(port, String.isNonEmpty), Number)
 }
 
 const started = (db: Database, entry: ServiceEntry) =>
@@ -123,16 +123,16 @@ export const make = (fs: FileSystem.FileSystem, options: RegistryOptions = {}): 
 
   // A crashed process leaves its row behind; the reader that notices removes it.
   const sortByLiveness = (db: Database, entries: ReadonlyArray<ServiceEntry>, now: number): Liveness => {
-    const live = Arr.filter(entries, (entry) => isPidAlive(entry.pid))
-    const dead = Arr.filter(entries, (entry) => !isPidAlive(entry.pid))
-    return { live, pruned: Arr.filter(dead, (entry) => pruned(db, entry, now)) }
+    const live = Array.filter(entries, (entry) => isPidAlive(entry.pid))
+    const dead = Array.filter(entries, (entry) => !isPidAlive(entry.pid))
+    return { live, pruned: Array.filter(dead, (entry) => pruned(db, entry, now)) }
   }
 
   // The live entries among what `select` reads; the dead ones lose their row and their URL file.
   const keepLive = Effect.fnUntraced(function* (select: (db: Database) => ReadonlyArray<ServiceEntry>) {
     const now = yield* Clock.currentTimeMillis
     const liveness = yield* read<Liveness>({ live: [], pruned: [] }, (db) => sortByLiveness(db, select(db), now))
-    yield* Effect.forEach(liveness.pruned, (entry) => removeUrlFile(urlFile(entry.name)).pipe(Effect.provideService(FileSystem.FileSystem, fs)))
+    yield* Effect.forEach(liveness.pruned, (entry) => removeUrlFile(urlFile(entry.name)).pipe(Effect.provideService(FileSystem.FileSystem, fs)), { concurrency: 1, discard: true })
     return liveness.live
   })
 
@@ -155,7 +155,7 @@ export const make = (fs: FileSystem.FileSystem, options: RegistryOptions = {}): 
 
   const lookup = Effect.fn("Registry.lookup")(function* (name: string): Effect.fn.Return<Option.Option<string>, RegistryError> {
     const live = yield* keepLive((db) => selectService(db, name))
-    return Option.map(Arr.head(live), (entry) => entry.url)
+    return Option.map(Array.head(live), (entry) => entry.url)
   })
 
   const lastPort = (name: string) => read(Option.none<number>(), (db) => selectPort(db, name)).pipe(Effect.withSpan("Registry.lastPort"))
@@ -168,7 +168,7 @@ export const make = (fs: FileSystem.FileSystem, options: RegistryOptions = {}): 
   const record = Effect.fn("Registry.record")(function* (name: string, kind: string, detail?: string): Effect.fn.Return<void, RegistryError> {
     const at = yield* Clock.currentTimeMillis
     yield* write((db) => {
-      const instanceId = Option.match(Arr.head(selectService(db, name)), { onNone: () => "", onSome: (entry) => entry.instanceId })
+      const instanceId = Option.match(Array.head(selectService(db, name)), { onNone: () => "", onSome: (entry) => entry.instanceId })
       insertEvent(db, { name, instanceId, kind, detail: Option.fromUndefinedOr(detail), at })
     })
   })

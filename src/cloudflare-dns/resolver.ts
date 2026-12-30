@@ -1,4 +1,4 @@
-import { Array as Arr, Cache, Duration, Effect, Exit, Option, Schema } from "effect"
+import { Array, Cache, Duration, Effect, Exit, Option, Schema } from "effect"
 import { type HttpClient, HttpClientResponse } from "effect/http"
 
 const A_RECORD = 1
@@ -9,7 +9,7 @@ type DnsRecord = typeof DnsRecord.Type
 
 const DnsAnswer = Schema.Struct({
   Status: Schema.optional(Schema.Finite),
-  Answer: Schema.optional(Schema.Array(DnsRecord)),
+  Answer: DnsRecord.pipe(Schema.Array, Schema.optional),
 })
 
 export type Resolution =
@@ -18,7 +18,7 @@ export type Resolution =
   | { readonly _tag: "Unavailable" }
 
 const parseAnswer = ({ Status, Answer = [] }: typeof DnsAnswer.Type): Resolution =>
-  Arr.findFirst(Answer, (record) => record.type === A_RECORD).pipe(
+  Array.findFirst(Answer, (record) => record.type === A_RECORD).pipe(
     Option.match({
       onSome: (record): Resolution => ({ _tag: "Found", address: record.data, ttl: record.TTL }),
       onNone: (): Resolution => {

@@ -1,4 +1,4 @@
-import { Array as Arr, Console, Effect, FileSystem, Option, Predicate, Record as Rec, Result, Schema, String as Str } from "effect"
+import { Array, Console, Effect, FileSystem, Option, Predicate, Record, Result, Schema, String } from "effect"
 import { Argument, Command } from "effect/cli"
 import { JsonStoreError, type JsonStore } from "./store.ts"
 
@@ -25,15 +25,15 @@ const loadEncodedObject = Effect.fnUntraced(function* <A, I>(store: JsonStore<A>
 const decodeWithoutExtraKeys = <A, I>(schema: Schema.Codec<A, I>, object: Schema.JsonObject) => Schema.decodeUnknownEffect(schema)(object, { onExcessProperty: "error" })
 
 // A key path: `interval` is a top-level key, `sources.mic.node` the key `node` of the object at `sources.mic`.
-const pathOf = (key: string) => Str.split(key, ".")
+const pathOf = (key: string) => String.split(key, ".")
 
 // The object with `key` set to `value`, built from entries: JsonObject's type reads as a class instance to the spread lint.
-const withKey = (object: Schema.JsonObject, key: string, value: Schema.Json): Schema.JsonObject => Rec.set<string, Schema.Json, string, Schema.Json>(object, key, value)
+const withKey = (object: Schema.JsonObject, key: string, value: Schema.Json): Schema.JsonObject => Record.set<string, Schema.Json, string, Schema.Json>(object, key, value)
 
 const isObject = Schema.is(Schema.JsonObject)
 
 const childOf = (object: Schema.JsonObject, key: string): Option.Option<Schema.Json> => {
-  if (!Rec.has<string, Schema.Json>(object, key)) {
+  if (!Record.has<string, Schema.Json>(object, key)) {
     return Option.none()
   }
   return Option.fromUndefinedOr(object[key])
@@ -59,7 +59,7 @@ const withValueAt = (object: Schema.JsonObject, path: ReadonlyArray<string>, val
   if (rest.length === 0) {
     return Result.succeed(withKey(object, head, value))
   }
-  const here = Arr.join(Arr.filter([at, head], Str.isNonEmpty), ".")
+  const here = Array.join(Array.filter([at, head], String.isNonEmpty), ".")
   const child = Option.getOrElse(childOf(object, head), (): Schema.Json => ({}))
   if (!isObject(child)) {
     return Result.fail(`${here} is not an object`)
@@ -72,7 +72,7 @@ const withoutValueAt = (object: Schema.JsonObject, path: ReadonlyArray<string>):
   const [head = "", ...rest] = path
   return Option.flatMap(childOf(object, head), (child) => {
     if (rest.length === 0) {
-      return Option.some(Rec.remove<string, Schema.Json, string>(object, head))
+      return Option.some(Record.remove<string, Schema.Json, string>(object, head))
     }
     if (!isObject(child)) {
       return Option.none()
@@ -131,10 +131,10 @@ export const set = Effect.fn("jsonStore.set")(function* set<A, I>(
 ): Effect.fn.Return<void, JsonStoreError, FileSystem.FileSystem> {
   const encoded = yield* loadEncodedObject(store, schema)
   // Whether a part of the path is not an object does not depend on the value.
-  const candidates = yield* Effect.forEach(candidateValues(text), (value) => Effect.fromResult(withValueAt(encoded, pathOf(key), value))).pipe(
+  const candidates = yield* Effect.forEach(candidateValues(text), (value) => Effect.fromResult(withValueAt(encoded, pathOf(key), value)), { concurrency: 1 }).pipe(
     Effect.mapError((message: string) => invalid(store.path, `cannot set ${key}: ${message}`))
   )
-  const attempts = Arr.map(candidates, (candidate) => decodeWithoutExtraKeys(schema, candidate))
+  const attempts = Array.map(candidates, (candidate) => decodeWithoutExtraKeys(schema, candidate))
   const updated = yield* Effect.firstSuccessOf(attempts).pipe(Effect.mapError((error) => invalid(store.path, `cannot set ${key} to ${text}: ${error.message}`)))
   yield* store.save(updated)
   yield* Console.log(`Set ${key} in ${store.path}`)

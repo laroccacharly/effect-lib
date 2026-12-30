@@ -1,4 +1,4 @@
-import { Effect, type FileSystem, Option, Record as Rec, type Schema } from "effect"
+import { Effect, type FileSystem, Option, Record, type Schema } from "effect"
 import type { JsonStore, JsonStoreError } from "../json-store/store.ts"
 import { definedVariables } from "./process.ts"
 
@@ -10,7 +10,7 @@ export type SettingsSchema<S extends Settings> = Schema.Codec<S, S>
 
 export { settingsPath } from "./paths.ts"
 
-const definedEntries = (settings: Settings): Readonly<Record<string, string>> => Rec.fromEntries(definedVariables(settings))
+const definedEntries = (settings: Settings): Readonly<Record<string, string>> => Record.fromEntries(definedVariables(settings))
 
 /** The saved settings as environment variables, none when the file does not exist yet. */
 export const settingsEnvironment = <S extends Settings>(store: JsonStore<S>): Effect.Effect<Readonly<Record<string, string>>, JsonStoreError, FileSystem.FileSystem> =>

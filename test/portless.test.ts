@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite"
 import { expect, test } from "bun:test"
-import { Array as Arr, Clock, ConfigProvider, Context, Effect, Exit, FileSystem, Layer, Option, Path, Schema, Scope, String as Str } from "effect"
+import { Array, Clock, ConfigProvider, Context, Effect, Exit, FileSystem, Layer, Option, Path, Schema, Scope, String } from "effect"
 import { HttpClient, HttpClientRequest, HttpRouter, HttpServerResponse } from "effect/http"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { discover } from "../src/portless/client.ts"
@@ -20,7 +20,7 @@ const useRegistry = <A, E>(registry: TestRegistry, use: (portless: Portless.Regi
 const lookup = (registry: TestRegistry, name: string) => useRegistry(registry, (portless) => portless.lookup(name))
 const list = (registry: TestRegistry) => useRegistry(registry, (portless) => portless.list)
 const eventKinds = (registry: TestRegistry, filter: Portless.EventsFilter) =>
-  useRegistry(registry, (portless) => portless.events(filter)).pipe(Effect.map(Arr.map((event) => event.kind)))
+  useRegistry(registry, (portless) => portless.events(filter)).pipe(Effect.map(Array.map((event) => event.kind)))
 
 // An app answering `body` at /, registered as `name`, up until `stop`.
 const startApp = Effect.fn("portless.test.startApp")(function* (body: string, name: string, registry: TestRegistry) {
@@ -63,8 +63,12 @@ const runElib = (args: ReadonlyArray<string>, registry: TestRegistry) => runBun(
 
 const modeOf = (path: string) => FileSystem.FileSystem.use((fs) => fs.stat(path)).pipe(Effect.map((info) => info.mode & 0o777))
 
-const ServiceJson = Schema.fromJsonString(Schema.Array(Schema.Struct({ name: Schema.String, url: Schema.String, pid: Schema.Finite })))
-const EventJson = Schema.fromJsonString(Schema.Array(Schema.Struct({ name: Schema.String, kind: Schema.String, detail: Schema.NullOr(Schema.String) })))
+const ServiceJson = Schema.Struct({ name: Schema.String, url: Schema.String, pid: Schema.Finite }).pipe(Schema.Array, Schema.fromJsonString)
+const EventJson = Schema.Struct({
+  name: Schema.String,
+  kind: Schema.String,
+  detail: Schema.OptionFromNullOr(Schema.String),
+}).pipe(Schema.Array, Schema.fromJsonString)
 
 test.skipIf(!isLive)("live: starts, registers and connects to two independent servers in under 50 ms", () =>
   runTest(
@@ -93,7 +97,7 @@ test("serveApp binds distinct loopback ports and serves requests until each one 
       expect(secondAddress.hostname).toBe("127.0.0.1")
       expect(Number(firstAddress.port)).toBeGreaterThan(0)
       expect(firstAddress.port).not.toBe(secondAddress.port)
-      const bodies = yield* Effect.all([fetchText(first.url), fetchText(second.url)])
+      const bodies = yield* Effect.all([fetchText(first.url), fetchText(second.url)], { concurrency: 1 })
       expect(bodies).toEqual(["first", "second"])
 
       yield* first.stop
@@ -144,13 +148,13 @@ test("serveApp passes server options to Bun, so maxRequestBodySize bounds reques
   runTest(
     Effect.gen(function* () {
       const registry = yield* isolatedRegistry
-      const routes = HttpRouter.add("POST", "/upload", (request) => request.text.pipe(Effect.map((body) => HttpServerResponse.text(String(body.length)))))
+      const routes = HttpRouter.add("POST", "/upload", (request) => request.text.pipe(Effect.map((body) => HttpServerResponse.text(globalThis.String(body.length)))))
       const serverLayer = Portless.serveApp("bounded", routes, { disableLogger: true, server: { maxRequestBodySize: 1024 } }).pipe(
         Layer.provide(registry.layer)
       )
       const context = yield* Layer.build(serverLayer)
       const { url } = Context.get(context, Portless.LocalServer)
-      const upload = (size: number) => HttpClient.execute(HttpClientRequest.post(`${url}/upload`).pipe(HttpClientRequest.bodyText(Str.repeat(size)("x"))))
+      const upload = (size: number) => HttpClient.execute(HttpClientRequest.post(`${url}/upload`).pipe(HttpClientRequest.bodyText(String.repeat(size)("x"))))
 
       const small = yield* upload(1024)
       expect(small.status).toBe(200)
@@ -172,14 +176,14 @@ test("serveApp registers in SQLite, mirrors a 0600 .url file, logs lifecycle eve
       const server = yield* startApp("hello", "widget", registry)
       const url = server.url
 
-      const modes = yield* Effect.all([modeOf(dbPath), modeOf(path.dirname(dbPath)), modeOf(filePath)])
+      const modes = yield* Effect.all([modeOf(dbPath), modeOf(path.dirname(dbPath)), modeOf(filePath)], { concurrency: 1 })
       expect(modes).toEqual([0o600, 0o700, 0o600])
       const written = yield* fs.readFileString(filePath)
       expect(written).toBe(`${url}\n`)
       const found = yield* lookup(registry, "widget")
       expect(found).toEqual(Option.some(url))
       const services = yield* list(registry)
-      expect(Arr.map(services, (service) => [service.name, service.url, service.pid])).toEqual([["widget", url, process.pid]])
+      expect(Array.map(services, (service) => [service.name, service.url, service.pid])).toEqual([["widget", url, process.pid]])
       const kinds = yield* eventKinds(registry, { name: "widget" })
       expect(kinds).toEqual(["started"])
       const body = yield* fetchText(url)
@@ -194,7 +198,7 @@ test("serveApp registers in SQLite, mirrors a 0600 .url file, logs lifecycle eve
       const none = yield* list(registry)
       expect(none).toEqual([])
       const lifecycle = yield* useRegistry(registry, (portless) => portless.events({ name: "widget" }))
-      expect(Arr.map(lifecycle, (event) => event.kind)).toEqual(["stopped", "started"])
+      expect(Array.map(lifecycle, (event) => event.kind)).toEqual(["stopped", "started"])
       expect(lifecycle[0]?.instanceId).toBe(lifecycle[1]?.instanceId)
     })
   ))
@@ -222,8 +226,8 @@ test("register() drops a trailing slash and keeps a newer replacement when an ol
       const gone = yield* lookup(registry, "stt")
       expect(gone).toEqual(Option.none())
       const history = yield* useRegistry(registry, (portless) => portless.events({ name: "stt" }))
-      expect(Arr.map(history, (event) => event.kind)).toEqual(["stopped", "stopped", "started", "started"])
-      expect(Option.flatMap(Arr.last(history), (event) => event.detail)).toEqual(Option.some("http://127.0.0.1:4318"))
+      expect(Array.map(history, (event) => event.kind)).toEqual(["stopped", "stopped", "started", "started"])
+      expect(Option.flatMap(Array.last(history), (event) => event.detail)).toEqual(Option.some("http://127.0.0.1:4318"))
     })
   ))
 
@@ -301,12 +305,12 @@ test("record adds custom events to the registered instance, and events filters a
       )
 
       const events = yield* useRegistry(registry, (portless) => portless.events({ name: "api" }))
-      expect(Arr.map(events, (event) => [event.kind, event.detail])).toEqual([
+      expect(Array.map(events, (event) => [event.kind, event.detail])).toEqual([
         ["stopped", Option.some("http://127.0.0.1:7777")],
         ["reload", Option.some("config updated")],
         ["started", Option.some("http://127.0.0.1:7777")],
       ])
-      expect(new Set(Arr.map(events, (event) => event.instanceId)).size).toBe(1)
+      expect(new Set(Array.map(events, (event) => event.instanceId)).size).toBe(1)
       const latest = yield* eventKinds(registry, { limit: 2 })
       expect(latest).toEqual(["stopped", "ping"])
     })
@@ -331,7 +335,7 @@ test("elib portless ls and events report live services and history from $PORTLES
       const eventsJson = yield* runElib(["portless", "events", "demo", "--json"], registry)
       expect(Number(eventsJson.code)).toBe(0)
       const events = yield* Schema.decodeEffect(EventJson)(eventsJson.stdout)
-      expect(events).toMatchObject([{ name: "demo", kind: "started", detail: url }])
+      expect(events).toMatchObject([{ name: "demo", kind: "started", detail: Option.some(url) }])
 
       yield* server.stop
       const afterStop = yield* runElib(["portless", "events", "demo"], registry)

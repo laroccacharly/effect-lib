@@ -71,7 +71,7 @@ test("testRegistry waits for a service registered in its directories, and gives 
 
       const registered = yield* Effect.gen(function* () {
         const portless = yield* Portless.Registry
-        yield* Effect.forkScoped(Effect.delay(portless.register("widget", "http://127.0.0.1:4318/"), "50 millis"))
+        yield* portless.register("widget", "http://127.0.0.1:4318/").pipe(Effect.delay("50 millis"), Effect.forkScoped)
         const url = yield* registry.waitForService("widget")
         const looked = yield* portless.lookup("widget")
         return { url, looked }

@@ -7,7 +7,7 @@ export interface Output {
   readonly code: number
 }
 
-const text = <E>(stream: Stream.Stream<Uint8Array, E>) => Stream.mkString(Stream.decodeText(stream))
+const text = <E>(stream: Stream.Stream<Uint8Array, E>) => stream.pipe(Stream.decodeText, Stream.mkString)
 
 // Runs `command` to its end. Read apart, so warnings on stderr never corrupt stdout; a stream that is not piped reads as "".
 export const runToEnd = Effect.fnUntraced(function* runToEnd(command: ChildProcess.Command) {

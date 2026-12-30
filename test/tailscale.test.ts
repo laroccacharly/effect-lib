@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, expect, spyOn, test } from "bun:test"
-import { Array as Arr, Config, Effect, FileSystem, Option, Path, Record as Rec, Schema, type Scope, Stream, String as Str } from "effect"
+import { Array, Config, Effect, FileSystem, Option, Path, Record, Schema, type Scope, Stream, String } from "effect"
 import { Command } from "effect/cli"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { install, serviceCommand } from "../src/systemd/index.ts"
@@ -17,7 +17,7 @@ test("the URL leaves out port 443 and the DNS name's trailing dot", () => {
 test("a QR code refuses text longer than it can hold", () =>
   run(
     Effect.gen(function* () {
-      const error = yield* Effect.flip(terminalQrCode(`https://${Str.repeat(100)("a")}`))
+      const error = yield* Effect.flip(terminalQrCode(`https://${String.repeat(100)("a")}`))
       expect(error.message).toContain("longer than 106 bytes")
     })
   ))
@@ -26,16 +26,16 @@ test("a QR code refuses text longer than it can hold", () =>
 const pbm = (modules: ReadonlyArray<ReadonlyArray<boolean>>) => {
   const side = (modules.length + 8) * 4
   const pixel = (x: number, y: number) => Number(modules[Math.floor(y / 4) - 4]?.[Math.floor(x / 4) - 4] === true)
-  const rows = Arr.makeBy(side, (y) => Arr.join(Arr.makeBy(side, (x) => String(pixel(x, y))), " "))
-  return `P1\n${side} ${side}\n${Arr.join(rows, "\n")}\n`
+  const rows = Array.makeBy(side, (y) => Array.join(Array.makeBy(side, (x) => globalThis.String(pixel(x, y))), " "))
+  return `P1\n${side} ${side}\n${Array.join(rows, "\n")}\n`
 }
 
 // What zbarimg reads from the image at `path`.
 const scan = (path: string) =>
   ChildProcessSpawner.ChildProcessSpawner.use((spawner) =>
     spawner.spawn(ChildProcess.make("zbarimg", ["--quiet", "--raw", path], { stdin: "ignore" })).pipe(
-      Effect.flatMap((handle) => Stream.mkString(Stream.decodeText(handle.stdout))),
-      Effect.map(Str.trimEnd),
+      Effect.flatMap((handle) => handle.stdout.pipe(Stream.decodeText, Stream.mkString)),
+      Effect.map(String.trimEnd),
       Effect.scoped
     )
   )
@@ -47,7 +47,7 @@ test.skipIf(Bun.which("zbarimg") === null)("QR codes decode back to their text, 
       const path = yield* Path.Path
       const directory = yield* fs.makeTempDirectoryScoped()
       const image = path.join(directory, "qr.pbm")
-      const texts = ["a", "https://box.tail.ts.net", "https://gmk.tail2b871c.ts.net:8447", "héllo ✓", Str.repeat(43)("x"), Str.repeat(78)("y"), Str.repeat(106)("z")]
+      const texts = ["a", "https://box.tail.ts.net", "https://gmk.tail2b871c.ts.net:8447", "héllo ✓", String.repeat(43)("x"), String.repeat(78)("y"), String.repeat(106)("z")]
       for (const text of texts) {
         yield* fs.writeFileString(image, pbm(qrMatrix(new TextEncoder().encode(text))))
         const decoded = yield* scan(image)
@@ -100,7 +100,7 @@ beforeEach(() => runTest(FileSystem.FileSystem.use((fs) => fs.remove(calls, { fo
 
 // Every call the fake tailscale got, in order.
 const calledWith = FileSystem.FileSystem.use((fs) => fs.readFileString(calls)).pipe(
-  Effect.map((text) => Str.split(Str.trim(text), "\n")),
+  Effect.map((text) => String.split(String.trim(text), "\n")),
   Effect.orElseSucceed((): ReadonlyArray<string> => [])
 )
 
@@ -112,15 +112,15 @@ const captureLogs = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
       const log = spyOn(console, "log").mockImplementation((line: string) => lines.push(line))
       return { lines, log }
     }),
-    ({ lines }) => effect.pipe(Effect.map(() => Arr.join(lines, "\n"))),
+    ({ lines }) => effect.pipe(Effect.map(() => Array.join(lines, "\n"))),
     ({ log }) => Effect.sync(() => log.mockRestore())
   )
 
 const command = tailscaleCommand({ name: "memo", ports: Effect.succeed({ serverPort: 3000, tailscalePort: 8443 }), health: (serverPort) => Effect.succeed(`memo server: OK on ${serverPort}`) })
 const runCli = (args: ReadonlyArray<string>) => captureLogs(Command.runWith(command, { version: "0.0.0" })(args))
 
-const servedCalls = calledWith.pipe(Effect.map(Arr.filter(Str.startsWith("serve --bg"))))
-const offCalls = calledWith.pipe(Effect.map(Arr.filter(Str.endsWith(" off"))))
+const servedCalls = calledWith.pipe(Effect.map(Array.filter(String.startsWith("serve --bg"))))
+const offCalls = calledWith.pipe(Effect.map(Array.filter(String.endsWith(" off"))))
 
 test.skipIf(isLive)("install serves the server port on the tailscale port and prints health and URL", () =>
   run(
@@ -205,8 +205,8 @@ const ServeState = Schema.fromJsonString(
 const existingMappings = Effect.fn("tailscale.test.existingMappings")(function* (mappings: Readonly<Record<string, string>>) {
   const fs = yield* FileSystem.FileSystem
   const text = yield* Schema.encodeEffect(ServeState)({
-    TCP: Rec.map(mappings, () => ({ HTTPS: true })),
-    Web: Rec.fromEntries(Arr.map(Rec.toEntries(mappings), ([port, proxy]) => [`box.tail.ts.net:${port}`, { Handlers: { "/": { Proxy: proxy } } }])),
+    TCP: Record.map(mappings, () => ({ HTTPS: true })),
+    Web: Record.fromEntries(Array.map(Record.toEntries(mappings), ([port, proxy]) => [`box.tail.ts.net:${port}`, { Handlers: { "/": { Proxy: proxy } } }])),
   })
   yield* fs.writeFileString(serveState, text)
 })

@@ -1,5 +1,5 @@
 import { isIP } from "node:net"
-import { Effect, Layer, Option, String as Str } from "effect"
+import { Effect, Layer, Option, String } from "effect"
 import { FetchHttpClient, HttpClient, HttpClientError, HttpClientRequest } from "effect/http"
 import { makeResolver, type Resolution } from "./resolver.ts"
 
@@ -15,7 +15,7 @@ type Resolve = (hostname: string) => Effect.Effect<Resolution>
 
 // Addresses and localhost are the machine's to reach.
 const isAddressOrLocalhost = (hostname: string) =>
-  isIP(Str.replace(/^\[(.*)\]$/u, "$1")(hostname)) !== 0 || hostname === "localhost" || Str.endsWith(".localhost")(hostname)
+  isIP(String.replace(/^\[(.*)\]$/u, "$1")(hostname)) !== 0 || hostname === "localhost" || String.endsWith(".localhost")(hostname)
 
 // The request sent to `address`, still naming its host in the Host header. A string url keeps its url params.
 const atAddress = (request: HttpClientRequest.HttpClientRequest, url: URL, address: string) => {

@@ -26,6 +26,7 @@ const answer = Effect.fn("vault.answer")(function* <R>(
 
 // Answers GET /secrets/:name with `lookup` on the vault's socket, for as long as the layer lives.
 export const vaultServer = <R>(lookup: (name: string) => Effect.Effect<VaultAnswer, CredentialsError, R>, options: VaultOptions = {}) =>
+  // oxlint-disable-next-line ts-lint/no-layer-unwrap -- BunHttpServer.layer takes the resolved socket path as a plain argument.
   Layer.unwrap(
     resolveVaultSocket(options).pipe(
       Effect.map((socket) => HttpServer.serve(answer(lookup)).pipe(Layer.provide(socketServer(socket))))

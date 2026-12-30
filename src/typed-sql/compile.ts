@@ -1,4 +1,4 @@
-import { String as Str } from "effect"
+import { String } from "effect"
 import type { SqlValue } from "./schema.ts"
 
 // A statement's `:name` parameters as `?`, with their values in order.
@@ -15,11 +15,11 @@ export const compile = (query: string, params: Readonly<Record<string, SqlValue>
   const values: Array<SqlValue> = []
   let text = ""
   let copied = 0
-  for (const match of Str.matchAll(PARAMETER)(query)) {
+  for (const match of String.matchAll(PARAMETER)(query)) {
     const [whole, quoted, name = ""] = match
     // matchAll always sets the index.
     const start = match.index ?? copied
-    text += Str.slice(copied, start)(query)
+    text += String.slice(copied, start)(query)
     copied = start + whole.length
     if (quoted !== undefined) {
       text += whole
@@ -28,5 +28,5 @@ export const compile = (query: string, params: Readonly<Record<string, SqlValue>
     values.push(params[name] ?? null)
     text += "?"
   }
-  return { text: text + Str.slice(copied)(query), values }
+  return { text: text + String.slice(copied)(query), values }
 }

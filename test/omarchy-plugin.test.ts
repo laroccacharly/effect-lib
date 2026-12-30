@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, expect, spyOn, test } from "bun:test"
-import { Array as Arr, Config, Context, Effect, FileSystem, Option, Path, Schema, String as Str } from "effect"
+import { Array, Config, Context, Effect, FileSystem, Option, Path, Schema, String } from "effect"
 import { Command } from "effect/cli"
 import * as OmarchyPlugin from "../src/omarchy-plugin/index.ts"
 import { runTest } from "./harness.ts"
@@ -79,11 +79,11 @@ const captureLogs = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
       const log = spyOn(console, "log").mockImplementation((line: string) => lines.push(line))
       return { lines, log }
     }),
-    ({ lines }) => effect.pipe(Effect.map(() => Arr.join(lines, "\n"))),
+    ({ lines }) => effect.pipe(Effect.map(() => Array.join(lines, "\n"))),
     ({ log }) => Effect.sync(() => log.mockRestore())
   )
 
-const calls = FileSystem.FileSystem.use((fs) => fs.readFileString(`${state}/calls`)).pipe(Effect.map((text) => Str.split(Str.trim(text), "\n")))
+const calls = FileSystem.FileSystem.use((fs) => fs.readFileString(`${state}/calls`)).pipe(Effect.map((text) => String.split(String.trim(text), "\n")))
 
 const isSymbolicLink = (path: string) => FileSystem.FileSystem.use((fs) => fs.lstat(path)).pipe(Effect.map((info) => info.type === "SymbolicLink"))
 

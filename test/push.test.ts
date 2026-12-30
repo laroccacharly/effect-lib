@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, expect, test } from "bun:test"
-import { Array as Arr, ConfigProvider, Effect, Layer, Schema } from "effect"
+import { Array, ConfigProvider, Effect, Layer, Schema } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { envOnlyLayer, layer as keyringLayer, memoryKeyring } from "../src/credentials/index.ts"
 import { layer, Push } from "../src/push/index.ts"
@@ -84,7 +84,7 @@ test("with envOnlyLayer, like on a Worker, both credentials come from the Config
   runOnWorker(
     Effect.gen(function* () {
       yield* Push.use((push) => push.notify("from a Worker"))
-      expect(Arr.map(received, ({ body }) => body)).toEqual([{ token: "app-token", user: "user-key", message: "from a Worker" }])
+      expect(Array.map(received, ({ body }) => body)).toEqual([{ token: "app-token", user: "user-key", message: "from a Worker" }])
     }),
     credentials
   ))

@@ -1,4 +1,4 @@
-import { Array as Arr, Effect, Option, Record as Rec, Schema, String as Str } from "effect"
+import { Array, Effect, Option, Record, Schema, String } from "effect"
 import { ChildProcess, type ChildProcessSpawner } from "effect/process"
 import { runToEnd } from "../shared/process.ts"
 
@@ -31,15 +31,15 @@ type ServeStatus = typeof ServeStatusJson.Type
 
 type Spawner = ChildProcessSpawner.ChildProcessSpawner
 
-const commandLine = (args: readonly string[]) => `tailscale ${Arr.join(args, " ")}`
+const commandLine = (args: readonly string[]) => `tailscale ${Array.join(args, " ")}`
 
 // Runs tailscale and returns its stdout; fails on a non-zero exit.
 const tailscale = Effect.fn("tailscale")(function* tailscale(args: readonly string[]): Effect.fn.Return<string, TailscaleError, Spawner> {
   const { stdout, stderr, code } = yield* runToEnd(ChildProcess.make("tailscale", args)).pipe(
-    Effect.mapError((cause) => new TailscaleError({ message: `could not run ${commandLine(args)}: ${String(cause)}` }))
+    Effect.mapError((cause) => new TailscaleError({ message: `could not run ${commandLine(args)}: ${globalThis.String(cause)}` }))
   )
   if (code !== 0) {
-    return yield* new TailscaleError({ message: `${commandLine(args)} exited with ${code}: ${Str.trim(stderr || stdout)}` })
+    return yield* new TailscaleError({ message: `${commandLine(args)} exited with ${code}: ${String.trim(stderr || stdout)}` })
   }
   return stdout
 })
@@ -54,14 +54,14 @@ const serverTarget = (serverPort: number) => `http://127.0.0.1:${serverPort}`
 
 // What the HTTPS port serves at `/`, like http://127.0.0.1:3000; none when the port is free.
 // The port of a `host:port` key.
-const portOf = (hostPort: string) => Number(Option.getOrElse(Arr.last(Str.split(hostPort, ":")), () => ""))
+const portOf = (hostPort: string) => Number(Option.getOrElse(Array.last(String.split(hostPort, ":")), () => ""))
 
 const targetOn = (serveStatus: ServeStatus, tailscalePort: number): Option.Option<string> => {
-  const web = Arr.findFirst(Rec.toEntries(serveStatus.Web ?? {}), ([hostPort]) => Str.endsWith(`:${tailscalePort}`)(hostPort))
+  const web = Array.findFirst(Record.toEntries(serveStatus.Web ?? {}), ([hostPort]) => String.endsWith(`:${tailscalePort}`)(hostPort))
   if (Option.isSome(web)) {
     return Option.some(web.value[1].Handlers?.["/"]?.Proxy ?? "something other than a proxy")
   }
-  if (Rec.has(serveStatus.TCP ?? {}, `${tailscalePort}`)) {
+  if (Record.has(serveStatus.TCP ?? {}, `${tailscalePort}`)) {
     return Option.some("a TCP forward")
   }
   return Option.none()
@@ -69,14 +69,14 @@ const targetOn = (serveStatus: ServeStatus, tailscalePort: number): Option.Optio
 
 // The HTTPS ports with a mapping, web or TCP.
 const takenPorts = (serveStatus: ServeStatus): ReadonlySet<number> =>
-  new Set([...Arr.map(Rec.keys(serveStatus.TCP ?? {}), Number), ...Arr.map(Rec.keys(serveStatus.Web ?? {}), portOf)])
+  new Set([...Array.map(Record.keys(serveStatus.TCP ?? {}), Number), ...Array.map(Record.keys(serveStatus.Web ?? {}), portOf)])
 
 // Where serveOnFreePort starts looking, above the ports apps pick by hand: 443, 8443 and the ones right after it.
 export const firstAutomaticPort = 8460
 
 // The HTTPS port already proxying to the server, so serving it again keeps its URL.
 const portServing = (serveStatus: ServeStatus, serverPort: number): Option.Option<number> => {
-  const web = Arr.findFirst(Rec.toEntries(serveStatus.Web ?? {}), ([, config]) => config.Handlers?.["/"]?.Proxy === serverTarget(serverPort))
+  const web = Array.findFirst(Record.toEntries(serveStatus.Web ?? {}), ([, config]) => config.Handlers?.["/"]?.Proxy === serverTarget(serverPort))
   return Option.map(web, ([hostPort]) => portOf(hostPort))
 }
 
@@ -93,7 +93,7 @@ const firstFreePort = (serveStatus: ServeStatus): Option.Option<number> => {
 
 // The public HTTPS URL for a tailnet DNS name, without the port when it is 443.
 export const urlFromDnsName = (dnsName: string, tailscalePort: number): string => {
-  const host = Str.replace(/\.$/u, "")(dnsName)
+  const host = String.replace(/\.$/u, "")(dnsName)
   if (tailscalePort === 443) {
     return `https://${host}`
   }

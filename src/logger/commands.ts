@@ -1,4 +1,4 @@
-import { Array as Arr, Console, DateTime, Effect, FileSystem, Option, type PlatformError, Predicate, Record as Rec, Schema, String as Str } from "effect"
+import { Array, Console, DateTime, Effect, FileSystem, Option, type PlatformError, Predicate, Record, Schema, String } from "effect"
 import { Command, Flag } from "effect/cli"
 import { path, type FileLogOptions } from "./file.ts"
 
@@ -26,7 +26,7 @@ const isLevel = Schema.is(Schema.Literals(LEVELS))
 
 // Effect writes levels in capitals, like INFO; an unknown level ranks below every known one.
 const levelRank = (level: string) => {
-  const lower = Str.toLowerCase(level)
+  const lower = String.toLowerCase(level)
   if (!isLevel(lower)) {
     return -1
   }
@@ -37,11 +37,11 @@ const levelRank = (level: string) => {
 const isAtLevel = (filter: Filter, entry: Option.Option<Entry>) =>
   Option.match(filter.level, { onNone: () => true, onSome: (level) => Option.exists(entry, (found) => levelRank(found.level) >= LEVELS.indexOf(level)) })
 
-const containsText = (filter: Filter, line: string) => Option.match(filter.grep, { onNone: () => true, onSome: (text) => Str.includes(Str.toLowerCase(text))(Str.toLowerCase(line)) })
+const containsText = (filter: Filter, line: string) => Option.match(filter.grep, { onNone: () => true, onSome: (text) => String.includes(String.toLowerCase(text))(String.toLowerCase(line)) })
 
 const matches = (filter: Filter, line: string, entry: Option.Option<Entry>) => isAtLevel(filter, entry) && containsText(filter, line)
 
-const pad = (value: number, length = 2) => Str.padStart(length, "0")(String(value))
+const pad = (value: number, length = 2) => String.padStart(length, "0")(globalThis.String(value))
 
 const localZone = DateTime.zoneMakeLocal()
 
@@ -69,7 +69,7 @@ const isJsonArray = Schema.is(Schema.Array(Schema.Json))
 
 const messageText = (message: Schema.Json) => {
   if (isJsonArray(message)) {
-    return Arr.join(Arr.map(message, text), " ")
+    return Array.join(Array.map(message, text), " ")
   }
   return text(message)
 }
@@ -77,19 +77,19 @@ const messageText = (message: Schema.Json) => {
 // `<time> <LEVEL> <message> key=value span=12ms`, then the cause, indented.
 const pretty = (entry: Entry) => {
   const fields = [
-    ...Arr.map(Rec.toEntries(entry.annotations ?? {}), ([key, value]) => `${key}=${text(value)}`),
-    ...Arr.map(Rec.toEntries(entry.spans ?? {}), ([label, millis]) => `${label}=${millis}ms`),
+    ...Array.map(Record.toEntries(entry.annotations ?? {}), ([key, value]) => `${key}=${text(value)}`),
+    ...Array.map(Record.toEntries(entry.spans ?? {}), ([label, millis]) => `${label}=${millis}ms`),
   ]
-  const head = Arr.join([localTime(entry.timestamp), Str.padEnd(5)(entry.level), messageText(entry.message), ...fields], " ")
+  const head = Array.join([localTime(entry.timestamp), String.padEnd(5)(entry.level), messageText(entry.message), ...fields], " ")
   if (entry.cause === undefined) {
     return head
   }
-  return `${head}\n${Str.replace(/^/gmu, "  ")(entry.cause)}`
+  return `${head}\n${String.replace(/^/gmu, "  ")(entry.cause)}`
 }
 
 // The matching lines among `lines`, as JSON or pretty-printed.
 const render = (lines: ReadonlyArray<string>, filter: Filter, json: boolean) =>
-  Arr.flatMap(lines, (line) => {
+  Array.flatMap(lines, (line) => {
     const entry = decodeEntry(line)
     if (line === "" || !matches(filter, line, entry)) {
       return []
@@ -104,7 +104,7 @@ const printAll = (lines: ReadonlyArray<string>) => {
   if (lines.length === 0) {
     return Effect.void
   }
-  return Console.log(Arr.join(lines, "\n"))
+  return Console.log(Array.join(lines, "\n"))
 }
 
 const fileSize = (fs: FileSystem.FileSystem, file: string) =>
@@ -121,7 +121,7 @@ const readRange =
     handle.readAlloc(to - from, { position: BigInt(from) }).pipe(Effect.map(Option.getOrElse(() => new Uint8Array())))
 
 // Up to and including the last newline.
-const completeText = (chunk: string) => Option.match(Str.lastIndexOf("\n")(chunk), { onNone: () => "", onSome: (index) => Str.slice(0, index + 1)(chunk) })
+const completeText = (chunk: string) => Option.match(String.lastIndexOf("\n")(chunk), { onNone: () => "", onSome: (index) => String.slice(0, index + 1)(chunk) })
 
 // Prints what is appended after byte `offset` every half second, until interrupted; starts over when the file is cleared.
 const follow = Effect.fnUntraced(function* follow(file: string, offset: number, filter: Filter, json: boolean) {
@@ -145,7 +145,7 @@ const follow = Effect.fnUntraced(function* follow(file: string, offset: number, 
     // Keeps a line still being written for the next read.
     const complete = completeText(decoder.decode(bytes))
     position += new TextEncoder().encode(complete).length
-    yield* printAll(render(Str.split(complete, "\n"), filter, json))
+    yield* printAll(render(String.split(complete, "\n"), filter, json))
   }
 })
 
@@ -197,7 +197,7 @@ const lastRendered = Effect.fnUntraced(function* lastRendered(read: Read, end: n
     start = from
     const cut = completeLinesStart(bytes, start === 0)
     carry = bytes.subarray(0, cut)
-    found = Arr.takeRight([...renderLines(Str.split(decoder.decode(bytes.subarray(cut)), "\n")), ...found], count)
+    found = Array.takeRight([...renderLines(String.split(decoder.decode(bytes.subarray(cut)), "\n")), ...found], count)
   }
   return found
 })

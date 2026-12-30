@@ -1,6 +1,6 @@
 import { homedir } from "node:os"
 import { join } from "node:path"
-import { Config, Effect, Option, String as Str } from "effect"
+import { Config, Effect, Option, String } from "effect"
 import { PORTLESS_DIR_ENV, PORTLESS_DIR_NAME, REGISTRY_FILENAME, URL_EXTENSION } from "./constants.ts"
 
 // `~/.portless`, under the home directory so a systemd service, an ssh session and the desktop all agree on it.
@@ -14,7 +14,7 @@ export const nonEmptyConfig = (name: string): Effect.Effect<Option.Option<string
   Config.String(name).pipe(
     Config.withDefault(""),
     Effect.orElseSucceed(() => ""),
-    Effect.map((value) => Option.liftPredicate(value, Str.isNonEmpty))
+    Effect.map((value) => Option.liftPredicate(value, String.isNonEmpty))
   )
 
 // $PORTLESS_DIR read through Config, so a test provides it without touching process.env.

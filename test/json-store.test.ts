@@ -1,5 +1,5 @@
 import { expect, spyOn, test } from "bun:test"
-import { Array as Arr, Effect, FileSystem, Option, Path, Schema } from "effect"
+import { Array, Effect, FileSystem, Option, Path, Schema } from "effect"
 import { Command } from "effect/cli"
 import { get, make, set, unset } from "../src/json-store/index.ts"
 import { runTest } from "./harness.ts"
@@ -24,7 +24,7 @@ const captureLogs = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
       const log = spyOn(console, "log").mockImplementation((line: string) => lines.push(line))
       return { lines, log }
     }),
-    ({ lines }) => effect.pipe(Effect.map(() => Arr.join(lines, "\n"))),
+    ({ lines }) => effect.pipe(Effect.map(() => Array.join(lines, "\n"))),
     ({ log }) => Effect.sync(() => log.mockRestore())
   )
 
@@ -115,7 +115,7 @@ test("config unset removes optional keys only, and get fails on a key that is no
 
 const Nested = Schema.Struct({
   sources: Schema.Record(Schema.String, Schema.Struct({ node: Schema.String, channels: Schema.optional(Schema.Finite) })),
-  tags: Schema.optional(Schema.Array(Schema.String)),
+  tags: Schema.String.pipe(Schema.Array, Schema.optional),
 })
 
 test("a dotted key reaches into nested objects for get, set and unset, still checked against the schema", () =>

@@ -1,4 +1,4 @@
-import { Array as Arr, Effect, FileSystem, Path, type PlatformError, Record as Rec, Stream } from "effect"
+import { Array, Effect, FileSystem, Path, type PlatformError, Record, Stream } from "effect"
 import { Csv, Hex } from "effect/encoding"
 import type { SqlValue } from "../typed-sql/schema.ts"
 import type { Row } from "./schema.ts"
@@ -25,8 +25,8 @@ export const writeCsv = Effect.fn("sqliteCli.writeCsv")(function* (
   if (first === undefined) {
     return yield* fs.writeFileString(file, "")
   }
-  yield* Stream.fromIterable(Arr.map(rows, Rec.map(cellText))).pipe(
-    Stream.pipeThroughChannel(Csv.encode({ columns: Rec.keys(first), headers: true, newline: "\n" })),
+  yield* Stream.fromIterable(Array.map(rows, Record.map(cellText))).pipe(
+    Stream.pipeThroughChannel(Csv.encode({ columns: Record.keys(first), headers: true, newline: "\n" })),
     Stream.run(fs.sink(file))
   )
 })

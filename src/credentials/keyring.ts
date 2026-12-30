@@ -1,4 +1,4 @@
-import { Array as Arr, Context, type Duration, Effect, Layer, Option, Predicate, Record as Rec, Schedule, Schema, String as Str } from "effect"
+import { Array, Context, type Duration, Effect, Layer, Option, Predicate, Record, Schedule, Schema, String } from "effect"
 
 // One service for every app, so apps that declare the same secret name share the stored value.
 export const SERVICE = "effect-lib/credentials"
@@ -35,7 +35,7 @@ const describe = <C>(cause: C) => {
   if (Predicate.isError(cause)) {
     return cause.message
   }
-  return String(cause)
+  return globalThis.String(cause)
 }
 
 const backendCall = <A>(run: () => Promise<A>) =>
@@ -60,20 +60,20 @@ const FreshRequest = Schema.fromJsonString(
 type FreshRequest = typeof FreshRequest.Type
 
 // AOT and trimmed binaries lack the Bun CLI. Classic builds can still run without Bun on PATH.
-export const freshRuntime = (standalone: boolean, execPath: string, findBun: () => string | null) => {
+export const freshRuntime = (standalone: boolean, execPath: string, findBun: () => Option.Option<string>) => {
   if (!standalone) {
     return { executable: execPath }
   }
   const bun = findBun()
-  if (bun !== null) {
-    return { executable: bun }
+  if (Option.isSome(bun)) {
+    return { executable: bun.value }
   }
   return { executable: execPath, env: { BUN_BE_BUN: "1" } }
 }
 
 const runFresh = (request: string) =>
   backendCall(() => {
-    const runtime = freshRuntime(Bun.isStandaloneExecutable, process.execPath, () => Bun.which("bun"))
+    const runtime = freshRuntime(Bun.isStandaloneExecutable, process.execPath, () => Option.fromNullOr(Bun.which("bun")))
     // Keep the request on stdin so the secret never appears in argv.
     const child = Bun.spawn([runtime.executable, "-e", freshScript], {
       env: { ...process.env, ...runtime.env },
@@ -88,14 +88,14 @@ const fresh = Effect.fnUntraced(function* <A, I>(schema: Schema.Codec<A, I>, req
   const encoded = yield* Schema.encodeEffect(FreshRequest)(request).pipe(Effect.mapError((error) => new KeyringBackendError({ message: error.message })))
   const [stdout, stderr, code] = yield* runFresh(encoded)
   if (code !== 0) {
-    return yield* new KeyringBackendError({ message: Str.trim(stderr) || `keyring subprocess exited with ${code}` })
+    return yield* new KeyringBackendError({ message: String.trim(stderr) || `keyring subprocess exited with ${code}` })
   }
   return yield* Schema.decodeEffect(Schema.fromJsonString(schema))(stdout).pipe(Effect.mapError((error) => new KeyringBackendError({ message: error.message })))
 })
 
 // Bun.secrets in a new process, which opens a new keyring connection.
 export const freshProcess = (service: string): Backend => ({
-  get: (name) => fresh(Schema.NullOr(Schema.String), { op: "get", service, name }).pipe(Effect.map(Option.fromNullOr)),
+  get: (name) => fresh(Schema.OptionFromNullOr(Schema.String), { op: "get", service, name }),
   set: (name, value) => fresh(Schema.Null, { op: "set", service, name, value }).pipe(Effect.asVoid),
   remove: (name) => fresh(Schema.Boolean, { op: "delete", service, name }),
 })
@@ -110,8 +110,8 @@ export interface RecoveryOptions {
 // The first backend's answer that does not fail; otherwise fails with every failure, in order.
 const firstSucceeding = <A>(backends: ReadonlyArray<Backend>, run: (backend: Backend) => Effect.Effect<A, KeyringBackendError>) => {
   const tryFrom = (index: number, failures: ReadonlyArray<string>): Effect.Effect<A, KeyringBackendError> =>
-    Option.match(Arr.get(backends, index), {
-      onNone: () => Effect.fail(new KeyringBackendError({ message: Arr.join(failures, "; then ") })),
+    Option.match(Array.get(backends, index), {
+      onNone: () => Effect.fail(new KeyringBackendError({ message: Array.join(failures, "; then ") })),
       onSome: (backend) => run(backend).pipe(Effect.catch((error) => tryFrom(index + 1, [...failures, error.message]))),
     })
   return tryFrom(0, [])
@@ -144,7 +144,7 @@ export const bunKeyring = (service = SERVICE, options: RecoveryOptions = {}): Ke
 
 // An in-memory keyring for tests.
 export const memoryKeyring = (initial: Readonly<Record<string, string>> = {}): Keyring => {
-  const entries = new Map(Rec.toEntries(initial))
+  const entries = new Map(Record.toEntries(initial))
   return {
     get: (name) => Effect.sync(() => Option.fromNullishOr(entries.get(name))),
     set: (name, value) => Effect.sync(() => void entries.set(name, value)),

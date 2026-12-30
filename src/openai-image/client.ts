@@ -1,4 +1,4 @@
-import { Array as Arr, Context, Effect, Layer, Record as Rec, Redacted, Schema } from "effect"
+import { Array, Context, Effect, Layer, Record, Redacted, Schema } from "effect"
 import { type HttpClient, HttpClientRequest, type HttpClientResponse } from "effect/http"
 import type { CredentialsError, Keyring } from "../credentials/keyring.ts"
 import { secret } from "../credentials/secret.ts"
@@ -45,7 +45,7 @@ export class OpenAIImage extends Context.Service<
     // A new PNG from the prompt.
     readonly generate: (prompt: string, options?: ImageOptions) => Effect.Effect<Uint8Array<ArrayBuffer>, OpenAIImageError | CredentialsError>
     // A new PNG from the prompt and reference images, e.g. `Bun.file(path)`.
-    readonly edit: (prompt: string, images: Arr.NonEmptyReadonlyArray<Blob>, options?: ImageOptions) => Effect.Effect<Uint8Array<ArrayBuffer>, OpenAIImageError | CredentialsError>
+    readonly edit: (prompt: string, images: Array.NonEmptyReadonlyArray<Blob>, options?: ImageOptions) => Effect.Effect<Uint8Array<ArrayBuffer>, OpenAIImageError | CredentialsError>
   }
 >()("effect-lib/openai-image/client/OpenAIImage") {}
 
@@ -104,14 +104,14 @@ export const make = Effect.fn("openaiImage.make")(function* (
 
   const edit = Effect.fn("OpenAIImage.edit")(function* edit(
     prompt: string,
-    images: Arr.NonEmptyReadonlyArray<Blob>,
+    images: Array.NonEmptyReadonlyArray<Blob>,
     imageOptions: ImageOptions = {}
   ): Effect.fn.Return<Uint8Array<ArrayBuffer>, OpenAIImageError | CredentialsError> {
     const form = new FormData()
-    for (const [field, value] of Rec.toEntries({ ...settings(imageOptions), n: "1", prompt })) {
+    for (const [field, value] of Record.toEntries({ ...settings(imageOptions), n: "1", prompt })) {
       form.append(field, value)
     }
-    Arr.forEach(images, (image, index) => form.append("image[]", image, `image-${index}`))
+    Array.forEach(images, (image, index) => form.append("image[]", image, `image-${index}`))
     return yield* send("edit", HttpClientRequest.post("/v1/images/edits").pipe(HttpClientRequest.bodyFormData(form)))
   })
 

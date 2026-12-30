@@ -1,4 +1,4 @@
-import { Array as Arr, Effect, Option, Record as Rec, type Redacted, Schema, String as Str } from "effect"
+import { Array, Effect, Option, Record, type Redacted, Schema, String } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 
 /** A deploy step that failed, said in one line. */
@@ -18,15 +18,15 @@ export const runInTerminal: (commandLine: CommandLine, env: Environment) => Effe
     const child = ChildProcess.make(command, args, { env, stdin: "inherit", stdout: "inherit", stderr: "inherit" })
     const exitCode = yield* spawner.exitCode(child).pipe(Effect.mapError((error) => new DeployError({ message: `could not run ${command}: ${error.message}` })))
     if (exitCode !== ChildProcessSpawner.ExitCode(0)) {
-      return yield* new DeployError({ message: `${Arr.join(commandLine, " ")} exited with ${exitCode}` })
+      return yield* new DeployError({ message: `${Array.join(commandLine, " ")} exited with ${exitCode}` })
     }
   }
 )
 
 /** The variables of `record` that hold a value. */
 export const definedVariables = (record: Partial<Readonly<Record<string, string>>>): ReadonlyArray<readonly [string, string]> =>
-  Arr.getSomes(Arr.map(Rec.toEntries(record), ([name, value]) => Option.map(Option.fromUndefinedOr(value), (text) => [name, text] as const)))
+  Array.getSomes(Array.map(Record.toEntries(record), ([name, value]) => Option.map(Option.fromUndefinedOr(value), (text) => [name, text] as const)))
 
 /** Alchemy must not discover ambient Cloudflare credentials ahead of explicitly bound ones. */
 export const shellEnvironment = (): Readonly<Record<string, string>> =>
-  Rec.fromEntries(Arr.filter(definedVariables(process.env), ([name]) => !Str.startsWith("CLOUDFLARE_")(name)))
+  Record.fromEntries(Array.filter(definedVariables(process.env), ([name]) => !String.startsWith("CLOUDFLARE_")(name)))

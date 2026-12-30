@@ -1,4 +1,4 @@
-import { Array as Arr, Option, Record as Rec, String as Str } from "effect"
+import { Array, Option, Record, String } from "effect"
 import { unitFileName, unitFilePath } from "./paths.ts"
 import type { ServiceConfig } from "./schema.ts"
 
@@ -13,13 +13,13 @@ export const unitName = <E, R>(config: ServiceConfig<E, R>): string => unitFileN
 export const unitPath = <E, R>(config: ServiceConfig<E, R>): string => unitFilePath(config.name, config.unitDir)
 
 // systemd expands %-specifiers in most values.
-const escapeSpecifiers = (value: string) => Str.replaceAll("%", "%%")(value)
+const escapeSpecifiers = (value: string) => String.replaceAll("%", "%%")(value)
 
-const quote = (value: string) => `"${Str.replaceAll('"', '\\"')(Str.replaceAll("\\", "\\\\")(value))}"`
+const quote = (value: string) => `"${String.replaceAll('"', '\\"')(String.replaceAll("\\", "\\\\")(value))}"`
 
 // ExecStart splits on whitespace and also expands $VARIABLES.
 const execArgument = (argument: string) => {
-  const escaped = Str.replaceAll("$", "$$$$")(escapeSpecifiers(argument))
+  const escaped = String.replaceAll("$", "$$$$")(escapeSpecifiers(argument))
   if (escaped === "" || /[\s"'\\;]/u.test(escaped)) {
     return quote(escaped)
   }
@@ -27,7 +27,7 @@ const execArgument = (argument: string) => {
 }
 
 const section = (title: string, directives: ReadonlyArray<readonly [string, string]>, extra: Readonly<Record<string, string>> = {}) =>
-  Arr.join([`[${title}]`, ...Arr.map([...directives, ...Rec.toEntries(extra)], ([key, value]) => `${key}=${value}`)], "\n")
+  Array.join([`[${title}]`, ...Array.map([...directives, ...Record.toEntries(extra)], ([key, value]) => `${key}=${value}`)], "\n")
 
 const installSection = <E, R>(config: ServiceConfig<E, R>) => {
   if (!startsAtLogin(config)) {
@@ -42,15 +42,15 @@ export const execStart = (executable: string, main?: string): readonly string[] 
 
 // `execStart` is the full argv, starting with the executable's absolute path.
 export const unitFile = <E, R>(config: ServiceConfig<E, R>, execStart: readonly string[]): string =>
-  `${Arr.join([
+  `${Array.join([
     section("Unit", [["Description", escapeSpecifiers(config.description)]], config.extra?.unit),
     section(
       "Service",
       [
-        ["ExecStart", Arr.join(Arr.map(execStart, execArgument), " ")],
-        ...Arr.map(Rec.toEntries(config.environment ?? {}), ([key, value]): [string, string] => ["Environment", quote(escapeSpecifiers(`${key}=${value}`))]),
+        ["ExecStart", Array.join(Array.map(execStart, execArgument), " ")],
+        ...Array.map(Record.toEntries(config.environment ?? {}), ([key, value]): [string, string] => ["Environment", quote(escapeSpecifiers(`${key}=${value}`))]),
         ["Restart", config.restart ?? "on-failure"],
-        ["RestartSec", String(config.restartSec ?? 30)],
+        ["RestartSec", globalThis.String(config.restartSec ?? 30)],
         // Effect exits with 130 when SIGTERM interrupts it, so a stop or restart is not logged as a failure.
         ["SuccessExitStatus", "130"],
       ],

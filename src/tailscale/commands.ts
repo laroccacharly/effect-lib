@@ -1,4 +1,4 @@
-import { Console, Effect, String as Str } from "effect"
+import { Console, Effect, String } from "effect"
 import { Command, Flag } from "effect/cli"
 import { terminalQrCode } from "./qr.ts"
 import { publicUrl, serve, serveStatus, status, unserve, type Ports } from "./tailscale.ts"
@@ -23,7 +23,7 @@ const printUrl = Effect.fnUntraced(function* printUrl(tailscalePort: number, qr:
   }
 })
 
-const printOutput = (title: string, output: string) => Console.log(`${title}:\n${Str.trim(output) || "  (none)"}`)
+const printOutput = (title: string, output: string) => Console.log(`${title}:\n${String.trim(output) || "  (none)"}`)
 
 const printHealth = <E, R, RHealth>(config: TailscaleCommandConfig<E, R, RHealth>, serverPort: number) => {
   if (config.health === undefined) {

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import { BunServices } from "@effect/platform-bun"
-import { Array as Arr, type Cause, Config, ConfigProvider, Console, Effect, Layer, Option, Queue, Redacted, Schema, Stdio, Stream, Terminal } from "effect"
+import { Array, type Cause, Config, ConfigProvider, Console, Effect, Layer, Option, Queue, Redacted, Schema, Stdio, Stream, Terminal } from "effect"
 import { Command } from "effect/cli"
 import {
   type Backend,
@@ -141,7 +141,7 @@ test("login --from-env stores the environment, keeps what is stored, and lists r
   const keyring = memoryKeyring({ TEST_PORT: "1" })
   return Effect.gen(function* () {
     yield* provided(make([ApiKey, Port, Email]).login({ fromEnv: true }), { TEST_API_KEY: "new" }, keyring)
-    const stored = yield* Effect.all([keyring.get("TEST_API_KEY"), keyring.get("TEST_PORT")])
+    const stored = yield* Effect.all([keyring.get("TEST_API_KEY"), keyring.get("TEST_PORT")], { concurrency: 1 })
     expect(stored).toEqual([Option.some("new"), Option.some("1")])
 
     const error = yield* provided(Effect.flip(make([ApiKey, Port]).login({ fromEnv: true })), {}, memoryKeyring())
@@ -180,8 +180,8 @@ test("login refuses an environment value that does not match the schema", () =>
 test("lookup tells the environment from the keyring", () =>
   run(
     Effect.gen(function* () {
-      const found = yield* Effect.all([ApiKey.lookup, Port.lookup, Email.lookup])
-      expect(Arr.map(found, Option.map((entry) => entry.source))).toEqual([Option.some("env"), Option.some("keyring"), Option.none()])
+      const found = yield* Effect.all([ApiKey.lookup, Port.lookup, Email.lookup], { concurrency: 1 })
+      expect(Array.map(found, Option.map((entry) => entry.source))).toEqual([Option.some("env"), Option.some("keyring"), Option.none()])
     }),
     { TEST_API_KEY: "from-env" },
     memoryKeyring({ TEST_API_KEY: "stored", TEST_PORT: "1" })
@@ -266,7 +266,7 @@ const returnKey: Terminal.UserInput = {
 }
 
 const typedInputs = (lines: ReadonlyArray<string>): ReadonlyArray<Terminal.UserInput> =>
-  Arr.flatMap(lines, (line) => [...Arr.map(Array.from(line), charInput), returnKey])
+  Array.flatMap(lines, (line) => [...Array.map(globalThis.Array.from(line), charInput), returnKey])
 
 // Mock terminal that replays keypresses and captures everything rendered by prompts.
 const testTerminal = (inputs: ReadonlyArray<Terminal.UserInput>, displayed: string[]): Layer.Layer<Terminal.Terminal> =>
@@ -301,7 +301,7 @@ test("`elib keyring set` prompts without echoing the secret and rejects blank an
   const program = Effect.gen(function* () {
     yield* cli(["set", "MY_API_KEY"])
     const stored = yield* keyring.get("MY_API_KEY")
-    const rendered = Arr.join(displayed, "")
+    const rendered = Array.join(displayed, "")
     expect(stored).toEqual(Option.some("super-secret-value"))
     expect(rendered).not.toContain("super-secret-value")
     expect(rendered).toContain("MY_API_KEY")
@@ -316,7 +316,7 @@ test("`elib keyring set` prompts without echoing the secret and rejects blank an
 test("`elib keyring set --stdin` and `remove` store piped values, validate input, and delete entries", () => {
   const keyring = memoryKeyring()
   const lines: string[] = []
-  const captureConsole = { ...globalThis.console, log: (...args: ReadonlyArray<string>) => void lines.push(Arr.join(args, " ")) }
+  const captureConsole = { ...globalThis.console, log: (...args: ReadonlyArray<string>) => void lines.push(Array.join(args, " ")) }
   const cli = Command.runWith(keyringCommand, { version: "test" })
   const runCli = (args: ReadonlyArray<string>, stdin: string | Uint8Array = "") => {
     const testLayer = Layer.mergeAll(piped(stdin), layer(keyring), Layer.succeed(Console.Console, captureConsole)).pipe(
@@ -333,8 +333,8 @@ test("`elib keyring set --stdin` and `remove` store piped values, validate input
     yield* runCli(["set", "PIPED_KEY", "--stdin"], "\uFEFFupdated-secret\r\n")
     const updated = yield* keyring.get("PIPED_KEY")
     expect(updated).toEqual(Option.some("\uFEFFupdated-secret"))
-    expect(Arr.join(lines, "\n")).not.toContain("from-a-pipe")
-    expect(Arr.join(lines, "\n")).not.toContain("updated-secret")
+    expect(Array.join(lines, "\n")).not.toContain("from-a-pipe")
+    expect(Array.join(lines, "\n")).not.toContain("updated-secret")
 
     const empty = yield* Effect.flip(runCli(["set", "EMPTY", "--stdin"], "\n"))
     expect(Schema.is(CredentialsError)(empty) && empty.reason).toBe("invalid")
@@ -353,12 +353,12 @@ test("`elib keyring set --stdin` and `remove` store piped values, validate input
 })
 
 test("fresh processes use the current Bun unless the app is standalone", () => {
-  expect(freshRuntime(false, "/opt/bun", () => "/bin/bun")).toEqual({ executable: "/opt/bun" })
-  expect(freshRuntime(true, "/opt/app", () => "/bin/bun")).toEqual({ executable: "/bin/bun" })
+  expect(freshRuntime(false, "/opt/bun", () => Option.some("/bin/bun"))).toEqual({ executable: "/opt/bun" })
+  expect(freshRuntime(true, "/opt/app", () => Option.some("/bin/bun"))).toEqual({ executable: "/bin/bun" })
 })
 
 test("classic standalone builds can use their embedded CLI without Bun on PATH", () => {
-  expect(freshRuntime(true, "/opt/app", () => null)).toEqual({ executable: "/opt/app", env: { BUN_BE_BUN: "1" } })
+  expect(freshRuntime(true, "/opt/app", () => Option.none())).toEqual({ executable: "/opt/app", env: { BUN_BE_BUN: "1" } })
 })
 
 // Touches the real OS keyring, under its own service: CREDENTIALS_SMOKE=1 bun test credentials

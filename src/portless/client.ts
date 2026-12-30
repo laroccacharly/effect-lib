@@ -1,4 +1,4 @@
-import { Effect, FileSystem, Option, String as Str } from "effect"
+import { Effect, FileSystem, Option, String } from "effect"
 import { ServiceNotRunning } from "./errors.ts"
 import { configuredDirectory, nonEmptyConfig, urlPath } from "./paths.ts"
 
@@ -22,7 +22,7 @@ const readUrlFile = Effect.fnUntraced(function* (name: string): Effect.fn.Return
   const directory = yield* configuredDirectory
   const path = urlPath(name, directory)
   const notRunning = () => new ServiceNotRunning({ service: name, path })
-  const url = yield* fs.readFileString(path).pipe(Effect.mapBoth({ onSuccess: Str.trim, onFailure: notRunning }))
+  const url = yield* fs.readFileString(path).pipe(Effect.mapBoth({ onSuccess: String.trim, onFailure: notRunning }))
   if (url === "") {
     return yield* notRunning()
   }

@@ -13,7 +13,8 @@ const isLoopbackHost = (host: string): boolean => LOOPBACK_HOST.test(host)
 const forbidden = (message: string) => HttpServerResponse.jsonUnsafe({ message }, { status: FORBIDDEN_STATUS })
 
 // A page the server itself served, so its UI can call its API; another site's page sends a different Origin.
-const isSameOrigin = (origin: string, host: Option.Option<string>): boolean => Option.contains(Option.map(host, (value) => `http://${value}`), origin)
+const isSameOrigin = (origin: string, host: Option.Option<string>): boolean =>
+  host.pipe(Option.map((value) => `http://${value}`), Option.contains(origin))
 
 const rejectionFor = (request: HttpServerRequest.HttpServerRequest): Option.Option<HttpServerResponse.HttpServerResponse> => {
   const host = Option.fromUndefinedOr(request.headers["host"])

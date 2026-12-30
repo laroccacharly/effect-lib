@@ -1,4 +1,4 @@
-import { Array as Arr, Config, Effect, FileSystem, Option, Schema, String as Str } from "effect"
+import { Array, Config, Effect, FileSystem, Option, Schema, String } from "effect"
 import { ChildProcess, type ChildProcessSpawner } from "effect/process"
 import { runToEnd } from "../shared/process.ts"
 import type { TailscaleError } from "../tailscale/tailscale.ts"
@@ -24,7 +24,7 @@ const systemctl = Effect.fn("systemctl")(function* systemctl(
     Effect.mapError((cause) => new SystemdServiceError({ message: `could not run systemctl: ${cause.message}` }))
   )
   if (!inherit && code !== 0) {
-    return yield* new SystemdServiceError({ message: Str.trim(stderr) || `systemctl --user ${Arr.join(args, " ")} exited with ${code}` })
+    return yield* new SystemdServiceError({ message: String.trim(stderr) || `systemctl --user ${Array.join(args, " ")} exited with ${code}` })
   }
   return code
 })

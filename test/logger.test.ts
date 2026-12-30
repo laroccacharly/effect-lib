@@ -1,5 +1,5 @@
 import { expect, spyOn, test } from "bun:test"
-import { Array as Arr, Cause, DateTime, Effect, Exit, Fiber, FileSystem, Path, Schema, String as Str } from "effect"
+import { Array, Cause, DateTime, Effect, Exit, Fiber, FileSystem, Path, Schema, String } from "effect"
 import { Command } from "effect/cli"
 import { layer, logsCommand, path, withLogger } from "../src/logger/index.ts"
 import { runTest } from "./harness.ts"
@@ -31,7 +31,7 @@ const captureLogs = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
       const log = spyOn(console, "log").mockImplementation((line: string) => lines.push(line))
       return { lines, log }
     }),
-    ({ lines }) => effect.pipe(Effect.map(() => Arr.join(lines, "\n"))),
+    ({ lines }) => effect.pipe(Effect.map(() => Array.join(lines, "\n"))),
     ({ log }) => Effect.sync(() => log.mockRestore())
   )
 
@@ -45,7 +45,7 @@ const Entry = Schema.fromJsonString(
 const decodeEntry = Schema.decodeEffect(Entry)
 
 // The entries in a file of JSON lines, in order.
-const entriesIn = (text: string) => Effect.forEach(Str.split(Str.trimEnd(text), "\n"), (line) => decodeEntry(line))
+const entriesIn = (text: string) => Effect.forEach(String.split(String.trimEnd(text), "\n"), (line) => decodeEntry(line), { concurrency: 1 })
 
 const encodeLine = Schema.encodeEffect(Schema.fromJsonString(Schema.Record(Schema.String, Schema.String)))
 
@@ -96,14 +96,14 @@ test("appends JSON lines to <directory>/<name>.log, creating the directory", () 
       expect(path(options)).toBe(paths.join(options.directory, "app.log"))
       const text = yield* fs.readFileString(path(options))
       const lines = yield* entriesIn(text)
-      expect(Arr.map(lines, (line) => [line.level, line.message])).toEqual([
+      expect(Array.map(lines, (line) => [line.level, line.message])).toEqual([
         ["INFO", "started"],
         ["ERROR", "failed"],
         ["INFO", "started"],
         ["ERROR", "failed"],
       ])
       expect(lines[0]?.annotations).toEqual({ port: 3000 })
-      const modes = yield* Effect.all([modeOf(options.directory), modeOf(path(options))])
+      const modes = yield* Effect.all([modeOf(options.directory), modeOf(path(options))], { concurrency: 1 })
       expect(modes).toEqual([0o700, 0o600])
     })
   ))
@@ -144,7 +144,7 @@ test("logs show prints the last entries, filtered by level or text, pretty or as
       yield* writeEntries(options)
 
       const shown = yield* captureLogs(cli(options, ["show"]))
-      const all = Str.split(shown, "\n")
+      const all = String.split(shown, "\n")
       expect(all[0]).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3} INFO  started port=3000$/u)
       expect(all[1]).toEndWith("WARN  slow request")
       expect(all[2]).toEndWith("ERROR failed")
@@ -155,7 +155,7 @@ test("logs show prints the last entries, filtered by level or text, pretty or as
       expect(lastEntry).toMatchObject({ level: "ERROR", message: "failed" })
       const warnings = yield* captureLogs(cli(options, ["show", "--level", "warn", "--json"]))
       const warningEntries = yield* entriesIn(warnings)
-      expect(Arr.map(warningEntries, (entry) => entry.message)).toEqual(["slow request", "failed"])
+      expect(Array.map(warningEntries, (entry) => entry.message)).toEqual(["slow request", "failed"])
       const grepped = yield* captureLogs(cli(options, ["show", "--grep", "SLOW"]))
       expect(grepped).toEndWith("WARN  slow request")
     })
@@ -196,14 +196,16 @@ test("logs show reads a log larger than its read chunk from the end", () =>
       yield* fs.makeDirectory(options.directory, { recursive: true })
       const levels = ["INFO", "ERROR"]
       const count = 3000
-      const lines = yield* Effect.forEach(Arr.range(0, count - 1), (index) =>
-        logLine({ level: levels[index % 2] ?? "INFO", message: `entry ${index}`, padding: Str.repeat(100)("x") })
+      const lines = yield* Effect.forEach(
+        Array.range(0, count - 1),
+        (index) => logLine({ level: levels[index % 2] ?? "INFO", message: `entry ${index}`, padding: String.repeat(100)("x") }),
+        { concurrency: 1 }
       )
-      yield* fs.writeFileString(path(options), `${Arr.join(lines, "\n")}\n{"level":"INFO","mess`)
+      yield* fs.writeFileString(path(options), `${Array.join(lines, "\n")}\n{"level":"INFO","mess`)
 
       const output = yield* captureLogs(cli(options, ["show", "-n", "1200", "--level", "error", "--json"]))
       const entries = yield* entriesIn(output)
-      expect(Arr.map(entries, (entry) => entry.message)).toEqual(Arr.makeBy(1200, (index) => `entry ${count - 2400 + index * 2 + 1}`))
+      expect(Array.map(entries, (entry) => entry.message)).toEqual(Array.makeBy(1200, (index) => `entry ${count - 2400 + index * 2 + 1}`))
     })
   ))
 
@@ -213,9 +215,9 @@ test("logs show --follow leaves an entry still being written until it is complet
       const fs = yield* FileSystem.FileSystem
       const options = yield* temporaryOptions
       yield* fs.makeDirectory(options.directory, { recursive: true })
-      const entry = yield* logLine({ level: "INFO", message: Str.repeat(100_000)("x") })
-      yield* fs.writeFileString(path(options), Str.takeLeft(entry, 80_000))
-      const output = yield* followWhileAppending(options, ["show", "--follow", "--json"], `${Str.slice(80_000)(entry)}\n`)
+      const entry = yield* logLine({ level: "INFO", message: String.repeat(100_000)("x") })
+      yield* fs.writeFileString(path(options), String.takeLeft(entry, 80_000))
+      const output = yield* followWhileAppending(options, ["show", "--follow", "--json"], `${String.slice(80_000)(entry)}\n`)
       expect(output).toBe(entry)
     })
   ))
@@ -228,7 +230,7 @@ test("withLogger flushes failures and preserves the original cause", () =>
       const exit = yield* withLogger(Effect.fail(new CliFailure({ message: "cli-failure-check" })), options).pipe(Effect.exit)
       expect(Exit.isFailure(exit)).toBe(true)
       const text = yield* fs.readFileString(path(options))
-      const lines = Str.split(Str.trim(text), "\n")
+      const lines = String.split(String.trim(text), "\n")
       expect(lines).toHaveLength(1)
       const [entry] = yield* entriesIn(text)
       expect(entry?.level).toBe("ERROR")

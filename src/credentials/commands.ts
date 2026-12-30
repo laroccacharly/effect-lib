@@ -1,4 +1,4 @@
-import { Array as Arr, Console, Effect, Option, Predicate, Redacted, type Stdio, String as Str, type Terminal } from "effect"
+import { Array, Console, Effect, Match, Option, Predicate, Redacted, type Stdio, String, type Terminal } from "effect"
 import { Command, Flag, Prompt } from "effect/cli"
 import { CredentialsError, Keyring } from "./keyring.ts"
 import type { Found, SecretEntry } from "./secret.ts"
@@ -24,7 +24,7 @@ const promptMessage = (entry: SecretEntry, stored: boolean) => {
   if (details.length === 0) {
     return entry.label
   }
-  return `${entry.label} (${Arr.join(details, ", ")})`
+  return `${entry.label} (${Array.join(details, ", ")})`
 }
 
 // `stored` lets an empty answer keep the value the keyring already has.
@@ -32,7 +32,7 @@ const promptFor = (entry: SecretEntry, stored: boolean) => {
   const options = {
     message: promptMessage(entry, stored),
     validate: (value: string): Effect.Effect<string, string> => {
-      const trimmed = Str.trim(value)
+      const trimmed = String.trim(value)
       if (trimmed === "" && (entry.optional || stored)) {
         return Effect.succeed("")
       }
@@ -84,21 +84,17 @@ const loginAction = (entry: SecretEntry, found: Option.Option<Found>, options: L
   return { _tag: "Missing" }
 }
 
-const runLoginAction = (entry: SecretEntry, action: LoginAction) => {
-  switch (action._tag) {
-    case "StoreFromEnv":
-      return entry.save(action.text).pipe(Effect.andThen(Console.log(`Stored ${entry.name} from the environment`)))
-    case "Keep":
-      return Console.log(`${entry.name} is already stored`)
-    case "Locked":
-      return Console.log(`${entry.name} is already stored, in the locked vault`)
-    case "Prompt":
-      return promptAndSave(entry, action.stored)
-    case "Skip":
-    case "Missing":
-      return Effect.void
-  }
-}
+const runLoginAction = (entry: SecretEntry, action: LoginAction) =>
+  Match.value(action).pipe(
+    Match.tagsExhaustive({
+      StoreFromEnv: ({ text }) => entry.save(text).pipe(Effect.andThen(Console.log(`Stored ${entry.name} from the environment`))),
+      Keep: () => Console.log(`${entry.name} is already stored`),
+      Locked: () => Console.log(`${entry.name} is already stored, in the locked vault`),
+      Prompt: ({ stored }) => promptAndSave(entry, stored),
+      Skip: () => Effect.void,
+      Missing: () => Effect.void,
+    })
+  )
 
 // A secret the locked vault holds is stored: login keeps it, as the vault refuses writes to it anyway.
 const lookupAction = (entry: SecretEntry, options: LoginOptions, interactive: boolean) =>
@@ -123,9 +119,9 @@ export const login = Effect.fn("credentials.login")(function* login(
   options: LoginOptions = {}
 ): Effect.fn.Return<void, CredentialsError | Terminal.QuitError, Prompt.Environment | Keyring> {
   const interactive = options.fromEnv !== true && process.stdin.isTTY
-  const actions = yield* Effect.forEach(secrets, (entry) => loginEntry(entry, options, interactive))
-  const missingEntries = Arr.filter(Arr.zip(secrets, actions), ([, action]) => Predicate.isTagged(action, "Missing"))
-  const missing = Arr.join(Arr.map(missingEntries, ([entry]) => entry.name), ", ")
+  const actions = yield* Effect.forEach(secrets, (entry) => loginEntry(entry, options, interactive), { concurrency: 1 })
+  const missingEntries = Array.filter(Array.zip(secrets, actions), ([, action]) => Predicate.isTagged(action, "Missing"))
+  const missing = Array.join(Array.map(missingEntries, ([entry]) => entry.name), ", ")
   if (missing !== "") {
     return yield* new CredentialsError({
       secret: missing,
@@ -219,7 +215,7 @@ const preview = (entry: SecretEntry, text: string) => {
   if (text.length < 16) {
     return "••••"
   }
-  return `${Str.takeLeft(text, 4)}…${Str.takeRight(text, 4)}`
+  return `${String.takeLeft(text, 4)}…${String.takeRight(text, 4)}`
 }
 
 const unset = (entry: SecretEntry) => {
@@ -233,18 +229,18 @@ const unset = (entry: SecretEntry) => {
 export const status = Effect.fn("credentials.status")(function* status(
   secrets: ReadonlyArray<SecretEntry>
 ): Effect.fn.Return<void, never, Keyring> {
-  const width = Math.max(...Arr.map(secrets, (entry) => entry.name.length))
+  const width = Array.reduce(secrets, 0, (max, entry) => Math.max(max, entry.name.length))
   for (const entry of secrets) {
     const line = yield* entry.lookup.pipe(
       Effect.map(
         Option.match({
           onNone: () => unset(entry),
-          onSome: ({ source, text }) => `${Str.padEnd(7)(source)} ${preview(entry, Redacted.value(text))}`,
+          onSome: ({ source, text }) => `${String.padEnd(7)(source)} ${preview(entry, Redacted.value(text))}`,
         })
       ),
       Effect.catch((error) => Effect.succeed(`error   ${error.message}`))
     )
-    yield* Console.log(`${Str.padEnd(width)(entry.name)}  ${line}`)
+    yield* Console.log(`${String.padEnd(width)(entry.name)}  ${line}`)
   }
 })
 
@@ -261,7 +257,7 @@ const loginCommand = (secrets: ReadonlyArray<SecretEntry>, description: string) 
 // `auth login | logout | status` for these secrets, plus a top-level `login` shortcut for `auth login`.
 // Spread both into the root command: `Command.withSubcommands([...commands(secrets), ...])`.
 export const commands = (secrets: ReadonlyArray<SecretEntry>) => {
-  const names = Arr.join(Arr.map(secrets, (entry) => entry.name), ", ")
+  const names = Array.join(Array.map(secrets, (entry) => entry.name), ", ")
   const auth = Command.make("auth").pipe(
     Command.withDescription(`Manage ${names}: environment first, then the OS keyring`),
     Command.withSubcommands([

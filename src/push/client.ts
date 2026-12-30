@@ -1,4 +1,4 @@
-import { Array as Arr, Context, Effect, Layer, Option, Redacted, Schema, String as Str } from "effect"
+import { Array, Context, Effect, Layer, Option, Redacted, Schema, String } from "effect"
 import { type HttpClient, HttpClientRequest, type HttpClientResponse } from "effect/http"
 import type { CredentialsError, Keyring } from "../credentials/keyring.ts"
 import { secret } from "../credentials/secret.ts"
@@ -27,7 +27,7 @@ export class Push extends Context.Service<
   }
 >()("effect-lib/push/client/Push") {}
 
-const Answer = Schema.Struct({ status: Schema.Int, errors: Schema.optional(Schema.Array(Schema.String)) })
+const Answer = Schema.Struct({ status: Schema.Int, errors: Schema.String.pipe(Schema.Array, Schema.optional) })
 const decodeAnswer = Schema.decodeUnknownOption(Schema.fromJsonString(Answer))
 
 // Pushover answers `status: 1` when it accepts a message, otherwise its reasons in `errors`.
@@ -40,7 +40,7 @@ const checkAnswer = Effect.fnUntraced(function* (response: HttpClientResponse.Ht
   }
   const reasons = answer.pipe(
     Option.flatMap(({ errors }) => Option.fromUndefinedOr(errors)),
-    Option.match({ onNone: () => Str.takeLeft(text, 500), onSome: (errors) => Arr.join(errors, ", ") })
+    Option.match({ onNone: () => String.takeLeft(text, 500), onSome: (errors) => Array.join(errors, ", ") })
   )
   return yield* new PushError({ message: `Pushover answered ${response.status}: ${reasons}` })
 })

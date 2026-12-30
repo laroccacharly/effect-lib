@@ -42,9 +42,10 @@ export const runBun = (args: ReadonlyArray<string>, env: Readonly<Record<string,
   ChildProcessSpawner.ChildProcessSpawner.use((spawner) =>
     spawner.spawn(ChildProcess.make("bun", [...args], { env, extendEnv: true, stdin: "ignore" })).pipe(
       Effect.flatMap((handle) =>
-        Effect.all([Stream.mkString(Stream.decodeText(handle.stdout)), Stream.mkString(Stream.decodeText(handle.stderr)), handle.exitCode], {
-          concurrency: "unbounded",
-        })
+        Effect.all(
+          [handle.stdout.pipe(Stream.decodeText, Stream.mkString), handle.stderr.pipe(Stream.decodeText, Stream.mkString), handle.exitCode],
+          { concurrency: "unbounded" }
+        )
       ),
       Effect.map(([stdout, stderr, code]) => ({ stdout, stderr, code })),
       Effect.scoped

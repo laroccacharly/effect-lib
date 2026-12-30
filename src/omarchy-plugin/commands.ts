@@ -8,7 +8,7 @@ const SECTIONS: ReadonlyArray<Section> = ["left", "center", "right"]
 
 const section = Flag.Literals("section", SECTIONS).pipe(Flag.optional, Flag.withDescription("Where in the bar to put the widget"))
 
-const printLines = (lines: ReadonlyArray<string>) => Effect.forEach(lines, (line) => Console.log(line), { discard: true })
+const printLines = (lines: ReadonlyArray<string>) => Effect.forEach(lines, (line) => Console.log(line), { concurrency: 1, discard: true })
 
 // A `plugin` command with install, reinstall, uninstall, status and validate subcommands.
 export const pluginCommand = <E = never, R = never>(config: PluginConfigInput<E, R>, options: { readonly name?: string } = {}) =>

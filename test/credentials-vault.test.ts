@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { ConfigProvider, Effect, FileSystem, Layer, Option, Path, String as Str } from "effect"
+import { ConfigProvider, Effect, FileSystem, Layer, Option, Path, String } from "effect"
 import { defaultKeyring, memoryKeyring, vaultKeyring } from "../src/credentials/index.ts"
 import { VaultAnswer, vaultServer, vaultSocket } from "../src/credentials/vault/index.ts"
 import { socketServer } from "../src/shared/socket-server.ts"
@@ -34,7 +34,7 @@ test("reads what the vault holds and falls back for the rest; writes only to the
       const socket = yield* freshSocket
       const fallback = memoryKeyring({ VAULT_KEY: "stale", OTHER_KEY: "from-fallback" })
       const keyring = defaultKeyring({ socket, fallback })
-      const [vault, other, absent] = yield* withVault(socket, Effect.all([keyring.get("VAULT_KEY"), keyring.get("OTHER_KEY"), keyring.get("ABSENT_KEY")]))
+      const [vault, other, absent] = yield* withVault(socket, Effect.all([keyring.get("VAULT_KEY"), keyring.get("OTHER_KEY"), keyring.get("ABSENT_KEY")], { concurrency: 1 }))
       expect(vault).toEqual(Option.some("from-vault"))
       expect(other).toEqual(Option.some("from-fallback"))
       expect(absent).toEqual(Option.none())
@@ -176,7 +176,7 @@ test("a stalled or non-2xx vault fails as a keyring error instead of hanging or 
         if (new URL(request.url).pathname === "/target") {
           return Response.json({ _tag: "found", value: "redirected" })
         }
-        return new Response(null, { status: 302, headers: { location: "http://vault/target" } })
+        return Response.redirect("http://vault/target", 302)
       })
       const redirectKeyring = defaultKeyring({ socket: redirected, fallback: memoryKeyring({ VAULT_KEY: "stale" }) })
       const redirectError = yield* Effect.flip(redirectKeyring.get("VAULT_KEY"))
@@ -195,7 +195,7 @@ test("socketServer fails fast on a stalled server, preserves existing parent per
       // Stalled existing server: probe times out instead of hanging or replacing the live socket.
       const stalled = path.join(directory, "stalled.sock")
       yield* rawSocketServer(stalled, neverRespond)
-      const takenError = yield* Effect.flip(Layer.build(socketServer(stalled, { probeTimeout: "100 millis" })).pipe(Effect.scoped))
+      const takenError = yield* socketServer(stalled, { probeTimeout: "100 millis" }).pipe(Layer.build, Effect.scoped, Effect.flip)
       expect(takenError).toMatchObject({ _tag: "SocketServerError" })
 
       // Pre-existing caller-managed directory keeps its permissions, while the socket itself stays 0600.
@@ -225,8 +225,8 @@ test("socketServer fails fast on a stalled server, preserves existing parent per
       )
 
       // Path longer than Unix sun_path limit fails cleanly before bind().
-      const tooLong = path.join(directory, `${Str.repeat(110)("a")}.sock`)
-      const lengthError = yield* Effect.flip(Layer.build(socketServer(tooLong)).pipe(Effect.scoped))
+      const tooLong = path.join(directory, `${String.repeat(110)("a")}.sock`)
+      const lengthError = yield* socketServer(tooLong).pipe(Layer.build, Effect.scoped, Effect.flip)
       expect(lengthError).toMatchObject({ _tag: "SocketServerError" })
       expect(lengthError.message).toContain("too long")
     })

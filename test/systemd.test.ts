@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { Array as Arr, Effect, FileSystem, Path } from "effect"
+import { Array, Effect, FileSystem, Path } from "effect"
 import { install, stableBun, unitPath } from "../src/systemd/index.ts"
 import { execStart as serviceArgv, unitFile } from "../src/systemd/unit.ts"
 import { isLive, runBun, runTest, spawnBun, waitForFile } from "./harness.ts"
@@ -76,13 +76,16 @@ const fakeBuns = Effect.fn("systemd.test.fakeBuns")(function* (directories: Read
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
   const root = yield* fs.makeTempDirectoryScoped({ prefix: "stable-bun-" })
-  yield* Effect.forEach(directories, (directory) =>
-    fs.makeDirectory(path.join(root, directory), { recursive: true }).pipe(
-      Effect.andThen(fs.writeFileString(path.join(root, directory, "bun"), "")),
-      Effect.andThen(fs.chmod(path.join(root, directory, "bun"), 0o755))
-    )
+  yield* Effect.forEach(
+    directories,
+    (directory) =>
+      fs.makeDirectory(path.join(root, directory), { recursive: true }).pipe(
+        Effect.andThen(fs.writeFileString(path.join(root, directory, "bun"), "")),
+        Effect.andThen(fs.chmod(path.join(root, directory, "bun"), 0o755))
+      ),
+    { concurrency: 1, discard: true }
   )
-  return { root, searchPath: Arr.join(Arr.map(onPath, (directory) => path.join(root, directory)), ":") }
+  return { root, searchPath: Array.join(Array.map(onPath, (directory) => path.join(root, directory)), ":") }
 })
 
 test("stableBun skips versioned installs for the first bun that survives an upgrade", () =>

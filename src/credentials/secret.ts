@@ -1,4 +1,4 @@
-import { type Brand, Config, Effect, Option, Redacted, Schema, String as Str } from "effect"
+import { type Brand, Config, Effect, Option, Redacted, Schema, String } from "effect"
 import { CredentialsError, Keyring } from "./keyring.ts"
 
 // A secret's value, branded with its name so a client can ask for exactly the key it needs.
@@ -50,7 +50,7 @@ export interface Secret<Name extends string, A = string, Optional extends boolea
 
 const present = (text: Option.Option<string>) =>
   text.pipe(
-    Option.map(Str.trim),
+    Option.map(String.trim),
     Option.filter((value) => value !== "")
   )
 
@@ -89,7 +89,7 @@ export const secret = <const Name extends string, A = string, const Optional ext
     if (Option.isNone(found)) {
       return Option.none<Value<Name, A>>()
     }
-    const value = yield* decode(Redacted.value(found.value.text)).pipe(Effect.mapError(invalid(found.value.source)))
+    const value = yield* found.value.text.pipe(Redacted.value, decode, Effect.mapError(invalid(found.value.source)))
     return Option.some(Redacted.make(value, { label: name }) as Value<Name, A>)
   })
 
@@ -112,13 +112,13 @@ export const secret = <const Name extends string, A = string, const Optional ext
   const resolve = pickResolve() as Secret<Name, A, Optional>["resolve"]
 
   const validate = (text: string) =>
-    decode(Str.trim(text)).pipe(
+    decode(String.trim(text)).pipe(
       Effect.asVoid,
       Effect.mapError((error) => error.message)
     )
 
   const save = Effect.fn("credentials.save")(function* (text: string): Effect.fn.Return<void, CredentialsError, Keyring> {
-    const trimmed = Str.trim(text)
+    const trimmed = String.trim(text)
     yield* decode(trimmed).pipe(Effect.mapError(invalid("input")))
     const keyring = yield* Keyring
     yield* keyring.set(name, trimmed)

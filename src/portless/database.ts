@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite"
-import { Array as Arr, Effect, Option, Predicate, Schema } from "effect"
+import { Array, Effect, Option, Predicate, Schema } from "effect"
 import { REGISTRY_BUSY_TIMEOUT_MS } from "./constants.ts"
 import { RegistryError } from "./errors.ts"
 import { RegistryEvent, ServiceEntry } from "./schema.ts"
@@ -90,7 +90,7 @@ export const upsertPort = (db: Database, name: string, port: number): void => {
 }
 
 export const selectPort = (db: Database, name: string): Option.Option<number> =>
-  Option.map(Arr.head(decodePorts(db.query("SELECT port FROM ports WHERE name = ?").all(name))), (row) => row.port)
+  Option.map(Array.head(decodePorts(db.query("SELECT port FROM ports WHERE name = ?").all(name))), (row) => row.port)
 
 // Deletes the row only while it is still this instance's, so a replacement's row survives; true when it did.
 export const deleteService = (db: Database, name: string, instanceId: string): boolean =>

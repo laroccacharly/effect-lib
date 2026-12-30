@@ -49,7 +49,7 @@ const removeStale = Effect.fnUntraced(function* removeStale(plugin: Plugin, id: 
 
 const removeStaleLinks = Effect.fnUntraced(function* removeStaleLinks(plugin: Plugin) {
   const ids = yield* staleIds(plugin)
-  return yield* Effect.forEach(ids, (id) => removeStale(plugin, id))
+  return yield* Effect.forEach(ids, (id) => removeStale(plugin, id), { concurrency: 1 })
 })
 
 const waitForDiscovery = Effect.fnUntraced(function* waitForDiscovery(plugin: Plugin) {

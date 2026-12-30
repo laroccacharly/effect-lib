@@ -1,4 +1,4 @@
-import { Array as Arr, Clock, Console, DateTime, Effect, Option, Schema, String as Str } from "effect"
+import { Array, Clock, Console, DateTime, Effect, Option, Schema, String } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
 import { DEFAULT_EVENTS_LIMIT } from "./portless/constants.ts"
 import type { RegistryError } from "./portless/errors.ts"
@@ -33,32 +33,32 @@ const formatUptime = (elapsedMs: number): string => {
 }
 
 const columnWidths = (headers: ReadonlyArray<string>, rows: ReadonlyArray<ReadonlyArray<string>>): ReadonlyArray<number> =>
-  Arr.map(headers, (header, index) => Math.max(header.length, ...Arr.map(rows, (row) => (row[index] ?? "").length)))
+  Array.map(headers, (header, index) => Math.max(header.length, ...Array.map(rows, (row) => (row[index] ?? "").length)))
 
 // The last column is not padded, so lines carry no trailing spaces.
 const formatCell = (cell: string, index: number, cells: ReadonlyArray<string>, widths: ReadonlyArray<number>): string => {
   if (index === cells.length - 1) {
     return cell
   }
-  return Str.padEnd(widths[index] ?? cell.length)(cell)
+  return String.padEnd(widths[index] ?? cell.length)(cell)
 }
 
 const formatRow = (cells: ReadonlyArray<string>, widths: ReadonlyArray<number>): string =>
-  Arr.join(
-    Arr.map(cells, (cell, index) => formatCell(cell, index, cells, widths)),
+  Array.join(
+    Array.map(cells, (cell, index) => formatCell(cell, index, cells, widths)),
     "  "
   )
 
 const formatTable = (headers: ReadonlyArray<string>, rows: ReadonlyArray<ReadonlyArray<string>>): string => {
   const widths = columnWidths(headers, rows)
-  return Arr.join([formatRow(headers, widths), ...Arr.map(rows, (row) => formatRow(row, widths))], "\n")
+  return Array.join([formatRow(headers, widths), ...Array.map(rows, (row) => formatRow(row, widths))], "\n")
 }
 
 const formatServices = (entries: ReadonlyArray<ServiceEntry>, now: number): string => {
   if (entries.length === 0) {
     return "No live portless services"
   }
-  const rows = Arr.map(entries, (entry) => [entry.name, entry.url, String(entry.pid), formatUptime(now - entry.startedAt)])
+  const rows = Array.map(entries, (entry) => [entry.name, entry.url, globalThis.String(entry.pid), formatUptime(now - entry.startedAt)])
   return formatTable(["NAME", "URL", "PID", "UPTIME"], rows)
 }
 
@@ -66,7 +66,7 @@ const formatEvents = (entries: ReadonlyArray<RegistryEvent>): string => {
   if (entries.length === 0) {
     return "No portless events"
   }
-  const rows = Arr.map(entries, (entry) => [
+  const rows = Array.map(entries, (entry) => [
     DateTime.formatIso(DateTime.makeUnsafe(entry.at)),
     entry.name,
     entry.kind,

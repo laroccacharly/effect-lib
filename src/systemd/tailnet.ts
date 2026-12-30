@@ -62,5 +62,8 @@ export const logServiceUrls = Effect.fnUntraced(function* logServiceUrls<E, R>(c
     return
   }
   const url = yield* tailnetUrl(ports.value.tailscalePort)
-  yield* Effect.logInfo(Option.match(url, { onNone: () => "Tailnet URL: unknown, tailscale is not running", onSome: (found) => `Tailnet URL: ${found}` }))
+  yield* url.pipe(
+    Option.match({ onNone: () => "Tailnet URL: unknown, tailscale is not running", onSome: (found) => `Tailnet URL: ${found}` }),
+    Effect.logInfo
+  )
 })

@@ -82,5 +82,8 @@ const own = Effect.fn("socketServer.own")(function* (path: string): Effect.fn.Re
 // An HttpServer on the Unix socket at `path`, which only this user can connect to. Needs a FileSystem.
 export const socketServer = (path: string, options: SocketServerOptions = {}) => {
   const probeTimeout = Duration.fromInputUnsafe(options.probeTimeout ?? DEFAULT_PROBE_TIMEOUT)
-  return Layer.unwrap(claim(path, probeTimeout).pipe(Effect.as(BunHttpServer.layer({ unix: path }).pipe(Layer.tap(() => own(path))))))
+  return BunHttpServer.layer({ unix: path }).pipe(
+    Layer.tap(() => own(path)),
+    Layer.provide(Layer.effectDiscard(claim(path, probeTimeout)))
+  )
 }

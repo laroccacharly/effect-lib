@@ -1,6 +1,6 @@
 // The symlink from the plugins dir to the checkout, which is how omarchy-shell finds the plugin.
 
-import { Array as Arr, Effect, FileSystem, Option, Predicate } from "effect"
+import { Array, Effect, FileSystem, Option, Predicate } from "effect"
 import type { Plugin } from "./config.ts"
 import { OmarchyPluginError } from "./error.ts"
 import { linkPath, linkTarget } from "./paths.ts"
@@ -46,10 +46,10 @@ const removeFailure = (path: string) => (cause: { message: string }) => new Omar
 export const staleIds = Effect.fnUntraced(function* staleIds(plugin: Plugin) {
   const fs = yield* FileSystem.FileSystem
   const names = yield* fs.readDirectory(plugin.pluginsDir).pipe(Effect.orElseSucceed(() => []))
-  const others = Arr.filter(names, (name) => name !== plugin.id)
-  const states = yield* Effect.forEach(others, (name) => readLinkState(linkPath(plugin.pluginsDir, name), plugin.root))
-  return Arr.map(
-    Arr.filter(Arr.zip(others, states), ([, state]) => Predicate.isTagged(state, "Ours")),
+  const others = Array.filter(names, (name) => name !== plugin.id)
+  const states = yield* Effect.forEach(others, (name) => readLinkState(linkPath(plugin.pluginsDir, name), plugin.root), { concurrency: 1 })
+  return Array.map(
+    Array.filter(Array.zip(others, states), ([, state]) => Predicate.isTagged(state, "Ours")),
     ([name]) => name
   )
 })

@@ -1,4 +1,4 @@
-import { Config, Effect, Option, String as Str } from "effect"
+import { Config, Effect, Option, String } from "effect"
 import { DeployError } from "./process.ts"
 
 /**
@@ -9,9 +9,9 @@ import { DeployError } from "./process.ts"
 export const commitVersion = Effect.fn("deploy.commitVersion")(function* (directory: string = process.cwd()): Effect.fn.Return<string, DeployError> {
   const described = yield* Effect.sync(() => Bun.spawnSync(["git", "describe", "--always", "--dirty"], { cwd: directory }))
   if (described.exitCode !== 0) {
-    return yield* new DeployError({ message: `git describe failed in ${directory}: ${Str.trim(described.stderr.toString())}` })
+    return yield* new DeployError({ message: `git describe failed in ${directory}: ${String.trim(described.stderr.toString())}` })
   }
-  return Str.trim(described.stdout.toString())
+  return String.trim(described.stdout.toString())
 })
 
 /**

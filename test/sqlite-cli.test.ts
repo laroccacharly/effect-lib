@@ -78,7 +78,7 @@ test("refuses writes and reports SQLite's reason without a stack trace", () =>
       const write = yield* failure(database, "WITH one AS (SELECT 1) DELETE FROM notes", output)
       const badColumn = yield* failure(database, "SELECT nope", output)
       const noDatabase = yield* failure(missing, "SELECT 1", output)
-      const created = yield* Effect.all([fs.exists(missing), fs.exists(output)])
+      const created = yield* Effect.all([fs.exists(missing), fs.exists(output)], { concurrency: 1 })
       expect(write).toContain("attempt to write a readonly database")
       expect(countNotes(database)).toEqual({ total: 2 })
       expect(badColumn).toContain("no such column: nope")

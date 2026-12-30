@@ -1,6 +1,6 @@
 import { afterAll, beforeEach, expect, test } from "bun:test"
 import { hostname } from "node:os"
-import { Array as Arr, ConfigProvider, type Duration, Effect, Layer, Schema } from "effect"
+import { Array, ConfigProvider, type Duration, Effect, Layer, Option, Schema } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { layer as keyringLayer, memoryKeyring } from "../src/credentials/index.ts"
 import { heartbeat, layer, PulseClient } from "../src/pulse/index.ts"
@@ -8,7 +8,7 @@ import { heartbeat, layer, PulseClient } from "../src/pulse/index.ts"
 interface Received {
   readonly method: string
   readonly path: string
-  readonly authorization: string | null
+  readonly authorization: Option.Option<string>
   readonly body: { host: string }
 }
 
@@ -20,8 +20,13 @@ const server = Bun.serve({
   port: 0,
   fetch: (request) =>
     request.json().then((body) => {
-      received.push({ method: request.method, path: new URL(request.url).pathname, authorization: request.headers.get("authorization"), body: decodeBody(body) })
-      return new Response(null, { status })
+      received.push({
+        method: request.method,
+        path: new URL(request.url).pathname,
+        authorization: Option.fromNullOr(request.headers.get("authorization")),
+        body: decodeBody(body),
+      })
+      return new Response("", { status })
     }),
 })
 afterAll(() => server.stop(true))
@@ -43,7 +48,7 @@ test("posts the host to /api/ping with the API key as a bearer token", () =>
   run(
     Effect.gen(function* () {
       yield* ping("box-a")
-      expect(received).toEqual([{ method: "POST", path: "/api/ping", authorization: "Bearer test-key", body: { host: "box-a" } }])
+      expect(received).toEqual([{ method: "POST", path: "/api/ping", authorization: Option.some("Bearer test-key"), body: { host: "box-a" } }])
     })
   ))
 
@@ -91,7 +96,7 @@ test("heartbeat pings right away and then on every interval", () =>
   Effect.gen(function* () {
     yield* withHeartbeat(Effect.sleep(70))
     expect(received.length).toBeGreaterThanOrEqual(3)
-    expect(Arr.every(received, (request) => request.body.host === "box-a")).toBe(true)
+    expect(Array.every(received, (request) => request.body.host === "box-a")).toBe(true)
   }).pipe(Effect.runPromise))
 
 test("heartbeat retries a failed ping before the next interval", () =>

@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeEach, expect, test } from "bun:test"
 import { BunServices } from "@effect/platform-bun"
-import { Array as Arr, ConfigProvider, Effect, FileSystem, Option, Record as Rec, Schema, type Scope, String as Str } from "effect"
+import { Array, ConfigProvider, Effect, FileSystem, Option, Record, Schema, type Scope, String } from "effect"
 import { Command } from "effect/cli"
 import { layer, memoryKeyring, secret } from "../src/credentials/index.ts"
 import { type AppSecret, Cloudflare, commitVersion, type DeployOptions, make, type Settings, workerVersion } from "../src/deploy/index.ts"
@@ -110,16 +110,16 @@ const run = <A, E>(body: Effect.Effect<A, E, TestServices | Scope.Scope>) => run
 const readEnvFile = (name: string) =>
   FileSystem.FileSystem.use((fs) => fs.readFileString(inProject(name))).pipe(
     Effect.map((text) =>
-      Rec.fromEntries(
-        Arr.map(Str.split(Str.trim(text), "\n"), (line): readonly [string, string] => {
-          const [key, value = ""] = Str.split(line, /=(.*)/su)
+      Record.fromEntries(
+        Array.map(String.split(String.trim(text), "\n"), (line): readonly [string, string] => {
+          const [key, value = ""] = String.split(line, /=(.*)/su)
           return [key, value]
         })
       )
     )
   )
 
-const alchemyArgs = FileSystem.FileSystem.use((fs) => fs.readFileString(inProject("alchemy-args"))).pipe(Effect.map((text) => Str.split(Str.trim(text), "\n")))
+const alchemyArgs = FileSystem.FileSystem.use((fs) => fs.readFileString(inProject("alchemy-args"))).pipe(Effect.map((text) => String.split(String.trim(text), "\n")))
 
 const exists = (name: string) => FileSystem.FileSystem.use((fs) => fs.exists(inProject(name)))
 
@@ -163,7 +163,7 @@ test("the deployed version is the commit, -dirty with uncommitted changes", () =
   run(
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
-      const commit = Str.trim(git("rev-parse", "--short", "HEAD").stdout.toString())
+      const commit = String.trim(git("rev-parse", "--short", "HEAD").stdout.toString())
       const clean = yield* projectVersion
       expect(clean).toBe(commit)
       yield* fs.writeFileString(inProject("worker.ts"), "export default { changed: true }\n")
@@ -220,7 +220,7 @@ test("check waits for /health to answer this checkout's version, with only the u
       yield* serveLater(300, Option.some(deployedVersion))
       yield* deploy({ app: "demo", secrets: workerSecrets(EmailAuthSecret), verification: workerHealth, build: recordBuildEnv }, ["check"], {}, { DEMO_URL: worker.url.origin })
       expect(healthChecks).toBeGreaterThan(1)
-      const outputs = yield* Effect.all([exists("build-env"), exists("alchemy-args")])
+      const outputs = yield* Effect.all([exists("build-env"), exists("alchemy-args")], { concurrency: 1 })
       expect(outputs).toEqual([false, false])
     })
   ))
@@ -308,7 +308,7 @@ test("a missing secret fails before building", () =>
     Effect.gen(function* () {
       const error = yield* deployFailure({ app: "demo", secrets: workerSecrets(EmailAuthSecret), verification: workerHealth, build: recordBuildEnv }, [])
       expect(error).toContain("EMAIL_AUTH_SECRET")
-      const outputs = yield* Effect.all([exists("build-env"), exists("alchemy-args")])
+      const outputs = yield* Effect.all([exists("build-env"), exists("alchemy-args")], { concurrency: 1 })
       expect(outputs).toEqual([false, false])
     })
   ))
@@ -343,7 +343,7 @@ test("a failing preflight check stops the deploy before the secrets, the build a
         {}
       )
       expect(error).toContain("false exited with 1")
-      const outputs = yield* Effect.all([exists("preflight-env"), exists("build-env"), exists("alchemy-args")])
+      const outputs = yield* Effect.all([exists("preflight-env"), exists("build-env"), exists("alchemy-args")], { concurrency: 1 })
       expect(outputs).toEqual([false, false, false])
     })
   ))

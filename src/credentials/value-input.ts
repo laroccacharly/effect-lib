@@ -1,6 +1,6 @@
 // Where `set` takes a value from: a prompt, or with --stdin a pipe, so a value never leaks into shell history or logs.
 
-import { Effect, Redacted, Stdio, Stream, String as Str, type Terminal } from "effect"
+import { Effect, Redacted, Stdio, Stream, String, type Terminal } from "effect"
 import { Flag, Prompt } from "effect/cli"
 import { CredentialsError } from "./keyring.ts"
 
@@ -15,7 +15,7 @@ export interface ReadValueInput {
 }
 
 const required = (value: string): Effect.Effect<string, string> => {
-  if (Str.trim(value) === "") {
+  if (String.trim(value) === "") {
     return Effect.fail("required")
   }
   return Effect.succeed(value)
@@ -25,7 +25,7 @@ const malformedInput = (name: string) => new CredentialsError({ secret: name, re
 
 const emptyInput = (name: string) => new CredentialsError({ secret: name, reason: "invalid", message: `Standard input gave no value for ${name}` })
 
-const withoutTrailingNewline = Str.replace(/\r?\n$/u, "")
+const withoutTrailingNewline = String.replace(/\r?\n$/u, "")
 
 const concatBytes = (chunks: ReadonlyArray<Uint8Array>) => {
   let total = 0
@@ -59,7 +59,7 @@ const fromStdin = (name: string): Effect.Effect<string, CredentialsError, Stdio.
     Effect.flatMap((chunks) => decodeExactly(name, chunks)),
     Effect.map(withoutTrailingNewline),
     Effect.filterOrFail(
-      (value) => Str.trim(value) !== "",
+      (value) => String.trim(value) !== "",
       () => emptyInput(name)
     )
   )
