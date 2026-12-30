@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test"
-import { Effect, FileSystem, Layer, Option, Path } from "effect"
+import { ConfigProvider, Effect, FileSystem, Layer, Option, Path, String as Str } from "effect"
 import { defaultKeyring, memoryKeyring, vaultKeyring } from "../src/credentials/index.ts"
-import { VaultAnswer, vaultServer } from "../src/credentials/vault/index.ts"
+import { VaultAnswer, vaultServer, vaultSocket } from "../src/credentials/vault/index.ts"
+import { socketServer } from "../src/shared/socket-server.ts"
 import { runTest } from "./harness.ts"
 
 // A socket path no vault has used yet.
@@ -113,5 +114,120 @@ test("the socket only lets its user connect, and is gone once the vault stops", 
       expect(info.mode & 0o777).toBe(0o600)
       const kept = yield* fs.exists(socket)
       expect(kept).toBe(false)
+    })
+  ))
+
+const withEnv = (env: Record<string, string>) =>
+  Layer.succeed(ConfigProvider.ConfigProvider, ConfigProvider.fromEnvRecord(env))
+
+test("vaultSocket resolves from options, EFFECT_LIB_VAULT, EFFECT_LIB_HOME, then HOME/.effect-lib/run/vault.sock", () =>
+  runTest(
+    Effect.gen(function* () {
+      const fromOption = yield* vaultSocket({ socket: "/custom/vault.sock" }).pipe(
+        Effect.provide(withEnv({ EFFECT_LIB_VAULT: "/env/vault.sock", EFFECT_LIB_HOME: "/app", HOME: "/user" })),
+      )
+      expect(fromOption).toEqual(Option.some("/custom/vault.sock"))
+
+      const fromVaultEnv = yield* vaultSocket().pipe(
+        Effect.provide(withEnv({ EFFECT_LIB_VAULT: "/env/vault.sock", EFFECT_LIB_HOME: "/app", HOME: "/user" })),
+      )
+      expect(fromVaultEnv).toEqual(Option.some("/env/vault.sock"))
+
+      const fromAppHome = yield* vaultSocket().pipe(
+        Effect.provide(withEnv({ EFFECT_LIB_VAULT: "   ", EFFECT_LIB_HOME: "/app", HOME: "/user" })),
+      )
+      expect(fromAppHome).toEqual(Option.some("/app/run/vault.sock"))
+
+      const fromHome = yield* vaultSocket().pipe(
+        Effect.provide(withEnv({ EFFECT_LIB_VAULT: "", EFFECT_LIB_HOME: "", HOME: "/user", XDG_RUNTIME_DIR: "/run/user/1000" })),
+      )
+      expect(fromHome).toEqual(Option.some("/user/.effect-lib/run/vault.sock"))
+    })
+  ))
+
+const neverRespond = () => Effect.runPromise(Effect.never)
+
+// A raw Unix HTTP server answering with `fetch` until the scope closes.
+const rawSocketServer = (socket: string, fetch: (request: Request) => Response | Promise<Response>) =>
+  Effect.acquireRelease(
+    Effect.sync(() => Bun.serve({ unix: socket, fetch })),
+    (server) => Effect.promise(() => server.stop(true)),
+  )
+
+test("a stalled or non-2xx vault fails as a keyring error instead of hanging or reading the fallback", () =>
+  runTest(
+    Effect.gen(function* () {
+      const stalled = yield* freshSocket
+      yield* rawSocketServer(stalled, neverRespond)
+      const stalledKeyring = defaultKeyring({ socket: stalled, timeout: "100 millis", fallback: memoryKeyring({ VAULT_KEY: "stale" }) })
+      const timeoutError = yield* Effect.flip(stalledKeyring.get("VAULT_KEY"))
+      expect(timeoutError.reason).toBe("keyring")
+      expect(timeoutError.message).toContain("timed out")
+
+      const broken = yield* freshSocket
+      yield* rawSocketServer(broken, () => new Response("server error", { status: 500 }))
+      const brokenKeyring = defaultKeyring({ socket: broken, fallback: memoryKeyring({ VAULT_KEY: "stale" }) })
+      const statusError = yield* Effect.flip(brokenKeyring.get("VAULT_KEY"))
+      expect(statusError.reason).toBe("keyring")
+      expect(statusError.message).toContain("unreadable")
+
+      const redirected = yield* freshSocket
+      yield* rawSocketServer(redirected, (request) => {
+        if (new URL(request.url).pathname === "/target") {
+          return Response.json({ _tag: "found", value: "redirected" })
+        }
+        return new Response(null, { status: 302, headers: { location: "http://vault/target" } })
+      })
+      const redirectKeyring = defaultKeyring({ socket: redirected, fallback: memoryKeyring({ VAULT_KEY: "stale" }) })
+      const redirectError = yield* Effect.flip(redirectKeyring.get("VAULT_KEY"))
+      expect(redirectError.reason).toBe("keyring")
+      expect(redirectError.message).toContain("unreadable")
+    })
+  ))
+
+test("socketServer fails fast on a stalled server, preserves existing parent perms, creates new dirs 0700, and rejects overly long paths", () =>
+  runTest(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "sock-hard-" })
+
+      // Stalled existing server: probe times out instead of hanging or replacing the live socket.
+      const stalled = path.join(directory, "stalled.sock")
+      yield* rawSocketServer(stalled, neverRespond)
+      const takenError = yield* Effect.flip(Layer.build(socketServer(stalled, { probeTimeout: "100 millis" })).pipe(Effect.scoped))
+      expect(takenError).toMatchObject({ _tag: "SocketServerError" })
+
+      // Pre-existing caller-managed directory keeps its permissions, while the socket itself stays 0600.
+      const existingDir = path.join(directory, "existing")
+      yield* fs.makeDirectory(existingDir, { mode: 0o755 })
+      yield* fs.chmod(existingDir, 0o755)
+      const existingSocket = path.join(existingDir, "vault.sock")
+      yield* withVault(
+        existingSocket,
+        Effect.gen(function* () {
+          const dirInfo = yield* fs.stat(existingDir)
+          const sockInfo = yield* fs.stat(existingSocket)
+          expect(dirInfo.mode & 0o777).toBe(0o755)
+          expect(sockInfo.mode & 0o777).toBe(0o600)
+        }),
+      )
+
+      // Newly created parent directory is restricted to 0700.
+      const createdDir = path.join(directory, "created")
+      const createdSocket = path.join(createdDir, "vault.sock")
+      yield* withVault(
+        createdSocket,
+        Effect.gen(function* () {
+          const dirInfo = yield* fs.stat(createdDir)
+          expect(dirInfo.mode & 0o777).toBe(0o700)
+        }),
+      )
+
+      // Path longer than Unix sun_path limit fails cleanly before bind().
+      const tooLong = path.join(directory, `${Str.repeat(110)("a")}.sock`)
+      const lengthError = yield* Effect.flip(Layer.build(socketServer(tooLong)).pipe(Effect.scoped))
+      expect(lengthError).toMatchObject({ _tag: "SocketServerError" })
+      expect(lengthError.message).toContain("too long")
     })
   ))

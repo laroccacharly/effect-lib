@@ -1,25 +1,42 @@
 // Apps reading secrets from a running vault, falling back to the OS keyring for the secrets the vault does not hold.
 
-import { Effect, Option, Schema } from "effect"
-import { HttpClientRequest, type HttpClientResponse } from "effect/http"
+import { Duration, Effect, Option, Schema } from "effect"
+import { HttpClientRequest } from "effect/http"
 import { unixSocketClient } from "../../shared/unix-http.ts"
 import { bunKeyring, CredentialsError, type Keyring } from "../keyring.ts"
-import { secretPath, VaultAnswer, type VaultOptions, vaultSocket } from "./protocol.ts"
+import { resolveVaultSocket, secretPath, VaultAnswer, type VaultOptions } from "./protocol.ts"
+
+const DEFAULT_REQUEST_TIMEOUT = Duration.seconds(5)
 
 const unreadable = (name: string, socket: string) => () =>
   new CredentialsError({ secret: name, reason: "keyring", message: `the vault at ${socket} gave an unreadable answer about ${name}` })
 
-// None when no vault listens on the socket.
-const request = (socket: string, name: string) =>
+const timedOut = (name: string, socket: string, timeout: Duration.Duration) =>
+  new CredentialsError({
+    secret: name,
+    reason: "keyring",
+    message: `timed out asking the vault at ${socket} about ${name} after ${Duration.format(timeout)}`,
+  })
+
+const decodeAnswer = (name: string, socket: string, body: string) =>
+  Schema.decodeEffect(Schema.fromJsonString(VaultAnswer))(body).pipe(Effect.mapError(unreadable(name, socket)))
+
+// None when no vault listens on the socket; fails on non-2xx responses, unreadable bodies, or timeouts.
+const requestBody = (socket: string, name: string, timeout: Duration.Duration): Effect.Effect<Option.Option<string>, CredentialsError> =>
   unixSocketClient(socket).pipe(
     Effect.flatMap((client) => client.execute(HttpClientRequest.get(`http://vault${secretPath(name)}`))),
-    Effect.option
-  )
-
-const decodeAnswer = (name: string, socket: string, response: HttpClientResponse.HttpClientResponse) =>
-  response.text.pipe(
-    Effect.flatMap(Schema.decodeEffect(Schema.fromJsonString(VaultAnswer))),
-    Effect.mapError(unreadable(name, socket))
+    Effect.flatMap((response) => {
+      if (response.status < 200 || response.status >= 300) {
+        return Effect.fail(unreadable(name, socket)())
+      }
+      return response.text.pipe(Effect.mapError(unreadable(name, socket)))
+    }),
+    Effect.asSome,
+    Effect.catchTag("HttpClientError", () => Effect.succeed(Option.none<string>())),
+    Effect.timeoutOrElse({
+      duration: timeout,
+      orElse: () => Effect.fail(timedOut(name, socket, timeout)),
+    }),
   )
 
 // The vault's answer about `name`; none when there is no vault to ask.
@@ -27,15 +44,13 @@ const askVault = Effect.fn("vault.ask")(function* (
   name: string,
   options: VaultOptions
 ): Effect.fn.Return<Option.Option<VaultAnswer>, CredentialsError> {
-  const socket = yield* vaultSocket(options)
-  if (Option.isNone(socket)) {
+  const socket = yield* resolveVaultSocket(options)
+  const timeout = Duration.fromInputUnsafe(options.timeout ?? DEFAULT_REQUEST_TIMEOUT)
+  const body = yield* requestBody(socket, name, timeout)
+  if (Option.isNone(body)) {
     return Option.none<VaultAnswer>()
   }
-  const response = yield* request(socket.value, name)
-  if (Option.isNone(response)) {
-    return Option.none<VaultAnswer>()
-  }
-  const answer = yield* decodeAnswer(name, socket.value, response.value)
+  const answer = yield* decodeAnswer(name, socket, body.value)
   return Option.some(answer)
 })
 

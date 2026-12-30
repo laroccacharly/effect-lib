@@ -3,8 +3,8 @@
 import { Effect, Layer, Option, Schema } from "effect"
 import { HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { socketServer } from "../../shared/socket-server.ts"
-import { CredentialsError } from "../keyring.ts"
-import { VaultAnswer, type VaultOptions, vaultSocket } from "./protocol.ts"
+import { type CredentialsError } from "../keyring.ts"
+import { resolveVaultSocket, VaultAnswer, type VaultOptions } from "./protocol.ts"
 
 const SECRET_PATH = /^\/secrets\/([^/]+)$/u
 
@@ -24,13 +24,10 @@ const answer = Effect.fn("vault.answer")(function* <R>(
   return HttpServerResponse.jsonUnsafe(encodeAnswer(found))
 })
 
-const noSocket = new CredentialsError({ secret: "vault", reason: "keyring", message: "no socket for the vault: set XDG_RUNTIME_DIR or EFFECT_LIB_VAULT" })
-
 // Answers GET /secrets/:name with `lookup` on the vault's socket, for as long as the layer lives.
 export const vaultServer = <R>(lookup: (name: string) => Effect.Effect<VaultAnswer, CredentialsError, R>, options: VaultOptions = {}) =>
   Layer.unwrap(
-    vaultSocket(options).pipe(
-      Effect.flatMap(Option.match({ onNone: () => Effect.fail(noSocket), onSome: Effect.succeed })),
+    resolveVaultSocket(options).pipe(
       Effect.map((socket) => HttpServer.serve(answer(lookup)).pipe(Layer.provide(socketServer(socket))))
     )
   )
