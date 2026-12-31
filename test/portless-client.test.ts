@@ -23,8 +23,8 @@ test("readServiceUrl reads the trimmed URL file, lets the override variable win,
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
       const registry = yield* freshRegistry
-      const read = (name: string, overrideEnv?: string) =>
-        readServiceUrl(name, { directory: registry.directory, overrideEnv })
+      const directory = registry.directory
+      const read = (name: string) => readServiceUrl(name, { directory })
       expect(read("widget")).toBeNull()
 
       yield* registry.fakeService("widget", "http://127.0.0.1:4318")
@@ -40,7 +40,7 @@ test("readServiceUrl reads the trimmed URL file, lets the override variable win,
         // oxlint-disable-next-line effecttsgo/process-env-in-effect -- restores it
         () => Effect.sync(() => delete process.env["PORTLESS_TEST_URL"]),
       )
-      expect(read("widget", "PORTLESS_TEST_URL")).toBe("http://127.0.0.1:9999")
+      expect(readServiceUrl("widget", { directory, overrideEnv: "PORTLESS_TEST_URL" })).toBe("http://127.0.0.1:9999")
     }),
   ))
 

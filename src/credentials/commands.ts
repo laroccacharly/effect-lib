@@ -169,7 +169,7 @@ export const set = Effect.fn("credentials.set")(function* set(
   name: string,
   options: SetOptions = {},
 ): Effect.fn.Return<void, CredentialsError | Terminal.QuitError, Keyring | Prompt.Environment | Stdio.Stdio> {
-  const value = yield* readValue({ name, stdin: options.stdin })
+  const value = yield* readValue({ name, stdin: options.stdin ?? false })
   const keyring = yield* Keyring
   yield* keyring.set(name, value)
   yield* Console.log(`Stored ${name} in the keyring`)

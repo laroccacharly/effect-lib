@@ -104,7 +104,11 @@ const runEvents = Effect.fn("portless.events")(function* (
   json: boolean,
 ): Effect.fn.Return<void, RegistryError, Registry> {
   const registry = yield* Registry
-  const entries = yield* registry.events({ name: Option.getOrUndefined(name), limit })
+  const filter = Option.match(name, {
+    onNone: () => ({ limit }),
+    onSome: (name) => ({ name, limit }),
+  })
+  const entries = yield* registry.events(filter)
   if (json) {
     return yield* Console.log(encodeEventsJson(entries))
   }
