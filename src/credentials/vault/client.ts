@@ -3,8 +3,9 @@
 import { Duration, Effect, Option, Schema } from "effect"
 import { HttpClientRequest } from "effect/http"
 import { unixSocketClient } from "../../shared/unix-http.ts"
-import { bunKeyring, CredentialsError, type Keyring } from "../keyring.ts"
+import { bunKeyring, CredentialsError, type Keyring, type Stored } from "../keyring.ts"
 import { resolveVaultSocket, secretPath, VaultAnswer, type VaultOptions } from "./protocol.ts"
+import { remoteVault, requestRemote } from "./remote.ts"
 
 const DEFAULT_REQUEST_TIMEOUT = Duration.seconds(5)
 
@@ -118,6 +119,19 @@ const heldByVault = (name: string) =>
     message: `${name} is in the vault, which would hide a change to the OS keyring: change it with the vault's own commands`,
   })
 
+const fromRemote = Effect.fn("vault.remote")(function* (
+  name: string,
+  options: VaultOptions,
+): Effect.fn.Return<Option.Option<Stored>, CredentialsError> {
+  const url = yield* remoteVault(name)
+  if (Option.isNone(url)) return Option.none<Stored>()
+  const timeout = Duration.fromInputUnsafe(options.timeout ?? DEFAULT_REQUEST_TIMEOUT)
+  const body = yield* requestRemote(url.value, name, timeout)
+  const answer = yield* decodeAnswer(name, url.value, body)
+  const remote = yield* valueOf(name, Effect.succeedNone)(answer)
+  return Option.map(remote, (value): Stored => ({ value, source: "remote" }))
+})
+
 // The vault first, then `fallback` for what it does not hold, or for everything while no vault runs.
 // A secret the locked vault holds fails rather than falling back, so a stale copy is never read.
 // Writes go to `fallback`, except for a secret the vault holds, locked or not, whose fallback copy would never be read.
@@ -139,11 +153,19 @@ export const defaultKeyring = (options: VaultOptions & { readonly fallback?: Key
       ),
     )
 
+  const getWithSource = Effect.fnUntraced(function* (name: string) {
+    const answer = yield* askVault(name, options)
+    const local = yield* Option.match(answer, {
+      onNone: () => fallback.get(name),
+      onSome: valueOf(name, fallback.get(name)),
+    })
+    if (Option.isSome(local)) return Option.some<Stored>({ value: local.value, source: "keyring" })
+    return yield* fromRemote(name, options)
+  })
+
   return {
-    get: (name) =>
-      askVault(name, options).pipe(
-        Effect.flatMap(Option.match({ onNone: () => fallback.get(name), onSome: valueOf(name, fallback.get(name)) })),
-      ),
+    getWithSource,
+    get: (name) => getWithSource(name).pipe(Effect.map(Option.map((stored) => stored.value))),
     set: (name, value) => unlessInVault(name, fallback.set(name, value)),
     remove: (name) => unlessInVault(name, fallback.remove(name)),
   }

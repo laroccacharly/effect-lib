@@ -2,13 +2,7 @@
 // Read-only on purpose: apps read through it, and only the vault's own commands change what it holds.
 
 import { Config, type Duration, Effect, Option, Schema, String } from "effect"
-import {
-  defaultEffectLibHome,
-  EFFECT_LIB_HOME_ENV,
-  EFFECT_LIB_VAULT_ENV,
-  vaultSocketForUserHome,
-  vaultSocketIn,
-} from "./paths.ts"
+import { defaultEffectLibHome, EFFECT_LIB_HOME_ENV, EFFECT_LIB_VAULT_ENV, vaultSocketIn } from "./paths.ts"
 
 export const VaultAnswer = Schema.TaggedUnion({
   found: { value: Schema.String },
@@ -35,14 +29,11 @@ const nonEmptyEnv = (name: string): Effect.Effect<Option.Option<string>> =>
     Effect.map((value) => Option.liftPredicate(value, (text) => String.isNonEmpty(String.trim(text)))),
   )
 
-const defaultSocket: Effect.Effect<string> = Effect.gen(function* () {
-  const explicit = yield* nonEmptyEnv(EFFECT_LIB_VAULT_ENV)
-  if (Option.isSome(explicit)) return explicit.value
+export const effectLibHome = Effect.gen(function* () {
   const appHome = yield* nonEmptyEnv(EFFECT_LIB_HOME_ENV)
-  if (Option.isSome(appHome)) return vaultSocketIn(appHome.value)
+  if (Option.isSome(appHome)) return appHome.value
   const userHome = yield* nonEmptyEnv("HOME")
-  if (Option.isSome(userHome)) return vaultSocketForUserHome(userHome.value)
-  return vaultSocketIn(defaultEffectLibHome())
+  return userHome.pipe(Option.getOrUndefined, defaultEffectLibHome)
 })
 
 // Resolves the vault socket from options, $EFFECT_LIB_VAULT, $EFFECT_LIB_HOME, or ~/.effect-lib/run/vault.sock.
@@ -50,7 +41,11 @@ export const resolveVaultSocket = (options: VaultOptions = {}): Effect.Effect<st
   if (options.socket !== undefined) {
     return Effect.succeed(options.socket)
   }
-  return defaultSocket
+  return nonEmptyEnv(EFFECT_LIB_VAULT_ENV).pipe(
+    Effect.flatMap(
+      Option.match({ onNone: () => effectLibHome.pipe(Effect.map(vaultSocketIn)), onSome: Effect.succeed }),
+    ),
+  )
 }
 
 // Public Option-returning wrapper kept for backwards compatibility with callers.

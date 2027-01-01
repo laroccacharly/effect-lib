@@ -1,5 +1,5 @@
 import { type Brand, Config, Effect, Option, Redacted, Schema, String } from "effect"
-import { CredentialsError, Keyring } from "./keyring.ts"
+import { CredentialsError, Keyring, readStored, type Stored } from "./keyring.ts"
 
 // A secret's value, branded with its name so a client can ask for exactly the key it needs.
 export type Value<Name extends string, A = string> = Redacted.Redacted<A> & Brand.Brand<Name>
@@ -17,7 +17,7 @@ export interface SecretOptions<A, Optional extends boolean> {
   readonly exportAs?: string
 }
 
-export type Source = "env" | "keyring"
+export type Source = "env" | Stored["source"]
 
 export interface Found {
   readonly source: Source
@@ -80,9 +80,13 @@ export const secret = <const Name extends string, A = string, const Optional ext
       return Option.some<Found>({ source: "env", text: Redacted.make(env.value, { label: name }) })
     }
     const keyring = yield* Keyring
-    const entry = yield* keyring.get(name)
-    const stored = present(entry)
-    return Option.map(stored, (text): Found => ({ source: "keyring", text: Redacted.make(text, { label: name }) }))
+    const stored = yield* readStored(keyring, name)
+    return Option.flatMap(stored, ({ source, value }) =>
+      Option.some(value).pipe(
+        present,
+        Option.map((text): Found => ({ source, text: Redacted.make(text, { label: name }) })),
+      ),
+    )
   })
 
   const invalid = (source: string) => (error: Schema.SchemaError) =>

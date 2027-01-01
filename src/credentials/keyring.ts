@@ -29,11 +29,21 @@ export class CredentialsError extends Schema.TaggedError<CredentialsError, { rea
 
 // Raw keyring access, one entry per name; get is none when the entry does not exist.
 export interface Keyring {
+  readonly getWithSource?: (name: string) => Effect.Effect<Option.Option<Stored>, CredentialsError>
   readonly get: (name: string) => Effect.Effect<Option.Option<string>, CredentialsError>
   readonly set: (name: string, value: string) => Effect.Effect<void, CredentialsError>
   // False when there was nothing to remove.
   readonly remove: (name: string) => Effect.Effect<boolean, CredentialsError>
 }
+
+export interface Stored {
+  readonly source: "keyring" | "remote"
+  readonly value: string
+}
+
+export const readStored = (keyring: Keyring, name: string) =>
+  keyring.getWithSource?.(name) ??
+  keyring.get(name).pipe(Effect.map(Option.map((value): Stored => ({ value, source: "keyring" }))))
 
 // A way to reach the keyring; recovery tries each in order. Each failure is a KeyringBackendError.
 export interface Backend {

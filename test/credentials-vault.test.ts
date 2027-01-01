@@ -1,9 +1,21 @@
 import { expect, test } from "bun:test"
-import { ConfigProvider, Effect, FileSystem, Layer, Option, Path, String } from "effect"
-import { defaultKeyring, memoryKeyring, vaultKeyring } from "../src/credentials/index.ts"
+import {
+  Array,
+  ConfigProvider,
+  Console,
+  Effect,
+  FileSystem,
+  Layer,
+  Option,
+  Path,
+  Redacted,
+  Schema,
+  String,
+} from "effect"
+import { defaultKeyring, layer, make, memoryKeyring, secret, vaultKeyring } from "../src/credentials/index.ts"
 import { VaultAnswer, vaultServer, vaultSocket } from "../src/credentials/vault/index.ts"
 import { socketServer } from "../src/shared/socket-server.ts"
-import { runTest } from "./harness.ts"
+import { runTest, stubServer } from "./harness.ts"
 
 // A socket path no vault has used yet.
 const freshSocket = Effect.gen(function* () {
@@ -36,7 +48,9 @@ test("reads what the vault holds and falls back for the rest; writes only to the
       const keyring = defaultKeyring({ socket, fallback })
       const [vault, other, absent] = yield* withVault(
         socket,
-        Effect.all([keyring.get("VAULT_KEY"), keyring.get("OTHER_KEY"), keyring.get("ABSENT_KEY")], { concurrency: 1 }),
+        Effect.all([keyring.get("VAULT_KEY"), keyring.get("OTHER_KEY"), keyring.get("ABSENT_KEY")], {
+          concurrency: 1,
+        }).pipe(Effect.provide(withEnv({ EFFECT_LIB_HOME: socket + ".home" }))),
       )
       expect(vault).toEqual(Option.some("from-vault"))
       expect(other).toEqual(Option.some("from-fallback"))
@@ -151,6 +165,105 @@ test("vaultSocket resolves from options, EFFECT_LIB_VAULT, EFFECT_LIB_HOME, then
   ))
 
 const neverRespond = () => Effect.runPromise(Effect.never)
+
+const configured = Effect.fnUntraced(function* (remoteVault: string, env: Record<string, string> = {}) {
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* Path.Path
+  const home = yield* fs.makeTempDirectoryScoped()
+  const json = yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Struct({ remoteVault: Schema.String })))({
+    remoteVault,
+  })
+  yield* fs.writeFileString(path.join(home, "config.json"), json)
+  return withEnv({ EFFECT_LIB_HOME: home, ...env })
+})
+
+test("env, vault and OS keyring shadow remote reads; writes never reach the remote", () =>
+  runTest(
+    Effect.gen(function* () {
+      const calls: string[] = []
+      const server = yield* stubServer((request) => {
+        calls.push(`${request.method} ${new URL(request.url).pathname}`)
+        return Response.json({ _tag: "found", value: "from-remote" })
+      })
+      const socket = yield* freshSocket
+      const fallback = memoryKeyring({ OTHER_KEY: "local" })
+      const keyring = defaultKeyring({ socket, fallback })
+      const config = yield* configured(server.url.origin, { LOCKED_KEY: "env" })
+      const lines: string[] = []
+      const output = Layer.succeed(Console.Console, {
+        ...globalThis.console,
+        log: (...args: ReadonlyArray<string>) => void lines.push(Array.join(args, " ")),
+      })
+      const secrets = Array.map(["LOCKED_KEY", "VAULT_KEY", "OTHER_KEY", "REMOTE_KEY"], (name) => secret(name))
+      const reads = Effect.gen(function* () {
+        yield* make(secrets).status
+        expect(Array.join(lines, "\n")).toMatch(
+          /LOCKED_KEY +env.*\nVAULT_KEY +keyring.*\nOTHER_KEY +keyring.*\nREMOTE_KEY +remote/u,
+        )
+        expect(calls).toEqual(["GET /secrets/REMOTE_KEY"])
+        const value = yield* secret("REMOTE_KEY").resolve
+        expect(Redacted.value(value)).toBe("from-remote")
+        yield* keyring.set("REMOTE_KEY", "override")
+        const local = yield* keyring.get("REMOTE_KEY")
+        expect(local).toEqual(Option.some("override"))
+        const removed = yield* keyring.remove("REMOTE_KEY")
+        expect(removed).toBe(true)
+        const after = yield* fallback.get("REMOTE_KEY")
+        expect(after).toEqual(Option.none())
+        expect(calls).toHaveLength(2)
+      }).pipe(Effect.provide([config, layer(keyring), output]))
+      yield* withVault(socket, reads)
+    }),
+  ))
+
+test("without a socket the remote handles optional misses, unlock hints and server errors", () =>
+  runTest(
+    Effect.gen(function* () {
+      const server = yield* stubServer((request) => {
+        const path = new URL(request.url).pathname
+        if (path === "/secrets/LOCKED") return Response.json({ _tag: "locked", message: "Face ID https://gmk/" })
+        if (path === "/secrets/FAILED") return Response.json({ _tag: "failed", message: "lookup failed" })
+        if (path === "/secrets/DENIED") return new Response("", { status: 403 })
+        if (path === "/secrets/BAD") return new Response("bad body")
+        if (path === "/secrets/REDIRECT") return Response.redirect(new URL("/secrets/OTHER", request.url))
+        if (path === "/secrets/SLOW") return neverRespond()
+        return Response.json({ _tag: "missing" })
+      })
+      const config = yield* configured(server.url.origin)
+      const keyring = defaultKeyring({ fallback: memoryKeyring(), timeout: "100 millis" })
+      const get = (name: string) => keyring.get(name).pipe(Effect.provide(config))
+      const missing = yield* secret("ABSENT", { optional: true }).resolve.pipe(Effect.provide([layer(keyring), config]))
+      expect(missing).toEqual(Option.none())
+      const locked = yield* Effect.flip(get("LOCKED"))
+      expect(locked.reason).toBe("locked")
+      expect(locked.message).toContain("Face ID https://gmk/")
+      for (const [name, detail] of [
+        ["FAILED", "lookup failed"],
+        ["DENIED", "HTTP 403"],
+        ["BAD", "unreadable"],
+        ["REDIRECT", "HTTP 302"],
+        ["SLOW", "timed out"],
+      ] as const) {
+        const error = yield* Effect.flip(get(name))
+        expect(error.message).toContain(detail)
+      }
+      yield* Effect.promise(() => server.stop(true))
+      const unreachable = yield* Effect.flip(get("OFFLINE"))
+      expect(unreachable.message).toContain(`remote vault at ${server.url.origin}`)
+    }),
+  ))
+
+test("a malformed remote config fails only after local misses", () =>
+  runTest(
+    Effect.gen(function* () {
+      const config = yield* configured("file:///bad")
+      const keyring = defaultKeyring({ fallback: memoryKeyring({ LOCAL: "here" }) })
+      const local = yield* keyring.get("LOCAL").pipe(Effect.provide(config))
+      expect(local).toEqual(Option.some("here"))
+      const error = yield* keyring.get("OTHER").pipe(Effect.provide(config), Effect.flip)
+      expect(error.message).toContain("invalid remote vault config")
+    }),
+  ))
 
 // A raw Unix HTTP server answering with `fetch` until the scope closes.
 const rawSocketServer = (socket: string, fetch: (request: Request) => Response | Promise<Response>) =>

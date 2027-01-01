@@ -1,6 +1,6 @@
 import { Array, Console, Effect, Match, Option, Predicate, Redacted, type Stdio, String, type Terminal } from "effect"
 import { Command, Flag, Prompt } from "effect/cli"
-import { CredentialsError, Keyring } from "./keyring.ts"
+import { CredentialsError, Keyring, readStored } from "./keyring.ts"
 import type { Found, SecretEntry } from "./secret.ts"
 import { readValue } from "./value-input.ts"
 
@@ -221,10 +221,11 @@ export const exists = Effect.fn("credentials.exists")(function* exists(
   name: string,
 ): Effect.fn.Return<void, CredentialsError, Keyring> {
   const keyring = yield* Keyring
-  const stored = yield* keyring.get(name)
+  const stored = yield* readStored(keyring, name)
   if (Option.isNone(stored)) {
     return yield* new CredentialsError({ secret: name, reason: "missing", message: `${name} is not in the keyring` })
   }
+  if (stored.value.source === "remote") return yield* Console.log(`${name} is in the remote vault`)
   yield* Console.log(`${name} is in the keyring`)
 })
 
@@ -295,7 +296,7 @@ export const commands = (secrets: ReadonlyArray<SecretEntry>) => {
         Command.withDescription(`Remove ${names} from the OS keyring; other apps using these names lose them too`),
       ),
       Command.make("status", {}, () => status(secrets)).pipe(
-        Command.withDescription(`Show where ${names} come from: environment, keyring or missing`),
+        Command.withDescription(`Show where ${names} come from: environment, keyring, remote or missing`),
       ),
     ]),
   )
